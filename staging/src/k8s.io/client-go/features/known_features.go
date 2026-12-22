@@ -77,6 +77,17 @@ const (
 	// another member when the member it picked fails to connect to the server.
 	ClientsAllowConnectionPoolFailureAvoidance Feature = "ClientsAllowConnectionPoolFailureAvoidance"
 
+	// owner: @yt2985
+	// kep: https://kep.k8s.io/NNNN
+	// alpha: v1.39
+	//
+	// If enabled, and environment variables name the files of the pod's service
+	// account certificate (K8S_SPIFFE_CREDENTIALS_BUNDLE for a credential
+	// bundle, or K8S_SPIFFE_KEY and K8S_SPIFFE_CERTIFICATE_CHAIN for separate
+	// files), rest.InClusterConfig authenticates with that certificate instead
+	// of the service account token.
+	ClientsAllowServiceAccountCertificates Feature = "ClientsAllowServiceAccountCertificates"
+
 	// owner: @enj
 	// beta: v1.36
 	//
@@ -163,6 +174,9 @@ var defaultVersionedKubernetesFeatureGates = map[Feature]VersionedSpecs{
 	},
 	ClientsAllowConnectionPoolFailureAvoidance: {
 		{Version: version.MustParse("1.38"), Default: true, PreRelease: Beta},
+	},
+	ClientsAllowServiceAccountCertificates: {
+		{Version: version.MustParse("1.39"), Default: false, PreRelease: Alpha},
 	},
 	ClientsAllowTLSCacheGC: {
 		{Version: version.MustParse("1.36"), Default: true, PreRelease: Beta},

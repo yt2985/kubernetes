@@ -17,13 +17,20 @@ limitations under the License.
 package transport
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	clientgofeaturegate "k8s.io/client-go/features"
@@ -619,5 +626,82 @@ func TestRootCertPoolEmptyData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCredentialBundle checks that a client certificate can be loaded from a
+// credential bundle, a single file that holds the private key followed by the
+// certificate chain, by setting both CertFile and KeyFile to it.
+func TestCredentialBundle(t *testing.T) {
+	bundleFile := filepath.Join(t.TempDir(), "credentials.pem")
+	if err := os.WriteFile(bundleFile, []byte(keyData+"\n"+certData+"\n"), 0o600); err != nil {
+		t.Fatalf("Failed to write the credential bundle: %v", err)
+	}
+	want, err := tls.X509KeyPair([]byte(certData), []byte(keyData))
+	if err != nil {
+		t.Fatalf("Failed to parse the test key pair: %v", err)
+	}
+
+	tlsConfig, err := TLSConfigFor(&Config{TLS: TLSConfig{CertFile: bundleFile, KeyFile: bundleFile}})
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	got, err := tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{})
+	if err != nil {
+		t.Fatalf("Failed to load the client certificate: %v", err)
+	}
+	if len(got.Certificate) != 1 || !bytes.Equal(got.Certificate[0], want.Certificate[0]) {
+		t.Errorf("Loaded the wrong certificate chain from the credential bundle")
+	}
+
+	// A bundle without a private key is rejected.
+	if err := os.WriteFile(bundleFile, []byte(certData), 0o600); err != nil {
+		t.Fatalf("Failed to write the credential bundle: %v", err)
+	}
+	if _, err := loadX509KeyPair(bundleFile, bundleFile); err == nil {
+		t.Errorf("Expected an error for a credential bundle without a private key")
+	}
+}
+
+// TestSeparateKeyAndCertificateFiles checks that a client certificate can be
+// loaded from separate certificate and key files, such as the keyPath and
+// certificateChainPath of a podCertificate projected volume, and that a key
+// that doesn't match the certificate is still rejected after the second read.
+func TestSeparateKeyAndCertificateFiles(t *testing.T) {
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "chain.pem")
+	keyFile := filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certFile, []byte(certData), 0o600); err != nil {
+		t.Fatalf("Failed to write the certificate chain: %v", err)
+	}
+	if err := os.WriteFile(keyFile, []byte(keyData), 0o600); err != nil {
+		t.Fatalf("Failed to write the key: %v", err)
+	}
+	want, err := tls.X509KeyPair([]byte(certData), []byte(keyData))
+	if err != nil {
+		t.Fatalf("Failed to parse the test key pair: %v", err)
+	}
+
+	got, err := loadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		t.Fatalf("Failed to load the key pair: %v", err)
+	}
+	if len(got.Certificate) != 1 || !bytes.Equal(got.Certificate[0], want.Certificate[0]) {
+		t.Errorf("Loaded the wrong certificate chain")
+	}
+
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate a key: %v", err)
+	}
+	otherKeyDER, err := x509.MarshalPKCS8PrivateKey(otherKey)
+	if err != nil {
+		t.Fatalf("Failed to encode the key: %v", err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: otherKeyDER}), 0o600); err != nil {
+		t.Fatalf("Failed to write the key: %v", err)
+	}
+	if _, err := loadX509KeyPair(certFile, keyFile); err == nil {
+		t.Errorf("Expected an error for a key that doesn't match the certificate")
 	}
 }

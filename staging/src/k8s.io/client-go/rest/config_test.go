@@ -18,12 +18,20 @@ package rest
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -33,6 +41,8 @@ import (
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	clientfeatures "k8s.io/client-go/features"
+	clientfeaturestesting "k8s.io/client-go/features/testing"
 	"k8s.io/client-go/kubernetes/scheme"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/transport"
@@ -704,4 +714,263 @@ func TestConfigWarningHandler(t *testing.T) {
 		assert.NotNil(t, client.warningHandler)
 		assert.Equal(t, handlerWithContext, client.warningHandler)
 	})
+}
+
+func TestInClusterConfig(t *testing.T) {
+	dir := t.TempDir()
+	certPEM, keyPEM := newSelfSignedCertificate(t)
+	tokenFile := writeTestFile(t, dir, "token", []byte("service-account-token"))
+	rootCAFile := writeTestFile(t, dir, "ca.crt", certPEM)
+	// A podCertificate projected volume writes the private key, followed by
+	// the certificate chain.
+	bundleFile := writeTestFile(t, dir, "credentials.pem", append(keyPEM, certPEM...))
+	invalidBundleFile := writeTestFile(t, dir, "invalid.pem", certPEM)
+	// It can also write the private key and the certificate chain to separate
+	// files.
+	keyFile := writeTestFile(t, dir, "key.pem", keyPEM)
+	chainFile := writeTestFile(t, dir, "chain.pem", certPEM)
+	_, otherKeyPEM := newSelfSignedCertificate(t)
+	otherKeyFile := writeTestFile(t, dir, "other-key.pem", otherKeyPEM)
+	missingFile := filepath.Join(dir, "missing")
+
+	tokenConfig := &Config{
+		Host:            "https://10.0.0.1:443",
+		BearerToken:     "service-account-token",
+		BearerTokenFile: tokenFile,
+		TLSClientConfig: TLSClientConfig{CAFile: rootCAFile},
+	}
+	for _, tc := range []struct {
+		name           string
+		host           string
+		featureEnabled bool
+		credentials    string
+		key            string
+		chain          string
+		tokenFile      string
+		want           *Config
+		wantErr        string
+	}{
+		{
+			name:      "service account token",
+			host:      "10.0.0.1",
+			tokenFile: tokenFile,
+			want:      tokenConfig,
+		},
+		{
+			name:        "credential bundle without the feature gate",
+			host:        "10.0.0.1",
+			credentials: bundleFile,
+			tokenFile:   tokenFile,
+			want:        tokenConfig,
+		},
+		{
+			name:           "feature gate without a credential bundle",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			tokenFile:      tokenFile,
+			want:           tokenConfig,
+		},
+		{
+			name:           "credential bundle",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			credentials:    bundleFile,
+			// The token isn't read.
+			tokenFile: missingFile,
+			want: &Config{
+				Host: "https://10.0.0.1:443",
+				TLSClientConfig: TLSClientConfig{
+					CAFile:   rootCAFile,
+					CertFile: bundleFile,
+					KeyFile:  bundleFile,
+				},
+			},
+		},
+		{
+			name:           "missing credential bundle",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			credentials:    missingFile,
+			tokenFile:      tokenFile,
+			wantErr:        "unable to load the service account certificate from K8S_SPIFFE_CREDENTIALS_BUNDLE=" + missingFile,
+		},
+		{
+			name:           "credential bundle without a private key",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			credentials:    invalidBundleFile,
+			tokenFile:      tokenFile,
+			wantErr:        "unable to load the service account certificate from K8S_SPIFFE_CREDENTIALS_BUNDLE=" + invalidBundleFile,
+		},
+		{
+			name:      "separate files without the feature gate",
+			host:      "10.0.0.1",
+			key:       keyFile,
+			chain:     chainFile,
+			tokenFile: tokenFile,
+			want:      tokenConfig,
+		},
+		{
+			name:           "separate key and certificate chain files",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			key:            keyFile,
+			chain:          chainFile,
+			// The token isn't read.
+			tokenFile: missingFile,
+			want: &Config{
+				Host: "https://10.0.0.1:443",
+				TLSClientConfig: TLSClientConfig{
+					CAFile:   rootCAFile,
+					CertFile: chainFile,
+					KeyFile:  keyFile,
+				},
+			},
+		},
+		{
+			name:           "key that doesn't match the certificate chain",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			key:            otherKeyFile,
+			chain:          chainFile,
+			tokenFile:      tokenFile,
+			wantErr:        "unable to load the service account certificate from K8S_SPIFFE_CERTIFICATE_CHAIN=" + chainFile + " and K8S_SPIFFE_KEY=" + otherKeyFile,
+		},
+		{
+			name:           "missing key file",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			key:            missingFile,
+			chain:          chainFile,
+			tokenFile:      tokenFile,
+			wantErr:        "unable to load the service account certificate from K8S_SPIFFE_CERTIFICATE_CHAIN=" + chainFile + " and K8S_SPIFFE_KEY=" + missingFile,
+		},
+		{
+			name:           "key without a certificate chain",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			key:            keyFile,
+			tokenFile:      tokenFile,
+			wantErr:        "K8S_SPIFFE_KEY and K8S_SPIFFE_CERTIFICATE_CHAIN must be set together",
+		},
+		{
+			name:           "certificate chain without a key",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			chain:          chainFile,
+			tokenFile:      tokenFile,
+			wantErr:        "K8S_SPIFFE_KEY and K8S_SPIFFE_CERTIFICATE_CHAIN must be set together",
+		},
+		{
+			name:           "credential bundle and separate files",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			credentials:    bundleFile,
+			// The bundle takes precedence, so the separate files aren't read.
+			key:       missingFile,
+			chain:     missingFile,
+			tokenFile: missingFile,
+			want: &Config{
+				Host: "https://10.0.0.1:443",
+				TLSClientConfig: TLSClientConfig{
+					CAFile:   rootCAFile,
+					CertFile: bundleFile,
+					KeyFile:  bundleFile,
+				},
+			},
+		},
+		{
+			name:           "credential bundle and a key without a certificate chain",
+			host:           "10.0.0.1",
+			featureEnabled: true,
+			credentials:    bundleFile,
+			key:            keyFile,
+			tokenFile:      missingFile,
+			want: &Config{
+				Host: "https://10.0.0.1:443",
+				TLSClientConfig: TLSClientConfig{
+					CAFile:   rootCAFile,
+					CertFile: bundleFile,
+					KeyFile:  bundleFile,
+				},
+			},
+		},
+		{
+			name:      "missing token",
+			host:      "10.0.0.1",
+			tokenFile: missingFile,
+			wantErr:   "no such file or directory",
+		},
+		{
+			name:           "not in a cluster",
+			featureEnabled: true,
+			credentials:    bundleFile,
+			tokenFile:      tokenFile,
+			wantErr:        ErrNotInCluster.Error(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.ClientsAllowServiceAccountCertificates, tc.featureEnabled)
+			t.Setenv("KUBERNETES_SERVICE_HOST", tc.host)
+			t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+			t.Setenv(spiffeCredentialBundleEnvVar, tc.credentials)
+			t.Setenv(spiffeKeyEnvVar, tc.key)
+			t.Setenv(spiffeCertificateChainEnvVar, tc.chain)
+
+			got, err := inClusterConfig(tc.tokenFile, rootCAFile)
+			if len(tc.wantErr) != 0 {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Expected an error containing %q, got: %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("Unexpected config (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// newSelfSignedCertificate returns a PEM-encoded self-signed certificate and
+// its private key.
+func newSelfSignedCertificate(t *testing.T) (certPEM, keyPEM []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate a key: %v", err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatalf("Failed to create a certificate: %v", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("Failed to encode the key: %v", err)
+	}
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	return certPEM, keyPEM
+}
+
+func writeTestFile(t *testing.T, dir, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("Failed to write %s: %v", name, err)
+	}
+	return path
 }

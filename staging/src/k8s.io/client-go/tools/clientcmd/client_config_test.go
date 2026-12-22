@@ -18,13 +18,25 @@ package clientcmd
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 
 	"github.com/google/go-cmp/cmp"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	clientfeatures "k8s.io/client-go/features"
+	clientfeaturestesting "k8s.io/client-go/features/testing"
 	restclient "k8s.io/client-go/rest"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	utiltesting "k8s.io/client-go/util/testing"
@@ -1037,6 +1049,145 @@ func TestInClusterClientConfigPrecedence(t *testing.T) {
 		if clientConfig.TLSClientConfig.CAFile != expectedCAFile {
 			t.Errorf("Expected Certificate Authority %v, got %v", expectedCAFile, clientConfig.TLSClientConfig.CAFile)
 		}
+	}
+}
+
+func TestInClusterConfigTokenOverrideClearsClientCertificate(t *testing.T) {
+	icc := &inClusterClientConfig{
+		inClusterConfigProvider: func() (*restclient.Config, error) {
+			return &restclient.Config{
+				Host: "https://host-from-cluster.com",
+				TLSClientConfig: restclient.TLSClientConfig{
+					CAFile:   "/path/to/ca.crt",
+					CertFile: "/var/run/workload-identity/credentials.pem",
+					KeyFile:  "/var/run/workload-identity/credentials.pem",
+					CertData: []byte("cert"),
+					KeyData:  []byte("key"),
+				},
+			}, nil
+		},
+		overrides: &ConfigOverrides{
+			AuthInfo: clientcmdapi.AuthInfo{Token: "override-token"},
+		},
+	}
+
+	cfg, err := icc.ClientConfig()
+	if err != nil {
+		t.Fatalf("ClientConfig() unexpected error: %v", err)
+	}
+	if cfg.BearerToken != "override-token" {
+		t.Errorf("BearerToken = %q, want override-token", cfg.BearerToken)
+	}
+	if cfg.CertFile != "" || cfg.KeyFile != "" || len(cfg.CertData) != 0 || len(cfg.KeyData) != 0 {
+		t.Errorf("Expected token override to clear in-cluster client certificate, got CertFile=%q KeyFile=%q CertData=%d KeyData=%d",
+			cfg.CertFile, cfg.KeyFile, len(cfg.CertData), len(cfg.KeyData))
+	}
+}
+
+func TestInClusterClientConfigPossibleWithServiceAccountCertificate(t *testing.T) {
+	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err == nil {
+		t.Skip("service account token file exists on this host")
+	}
+
+	for _, tc := range []struct {
+		name        string
+		gateEnabled bool
+		env         map[string]string
+		want        bool
+	}{
+		{
+			name:        "bundle env var with gate enabled",
+			gateEnabled: true,
+			env:         map[string]string{"K8S_SPIFFE_CREDENTIALS_BUNDLE": "/var/run/workload-identity/credentials.pem"},
+			want:        true,
+		},
+		{
+			name:        "separate key and chain env vars with gate enabled",
+			gateEnabled: true,
+			env: map[string]string{
+				"K8S_SPIFFE_KEY":               "/var/run/workload-identity/key.pem",
+				"K8S_SPIFFE_CERTIFICATE_CHAIN": "/var/run/workload-identity/chain.pem",
+			},
+			want: true,
+		},
+		{
+			name:        "only key env var set",
+			gateEnabled: true,
+			env:         map[string]string{"K8S_SPIFFE_KEY": "/var/run/workload-identity/key.pem"},
+			want:        false,
+		},
+		{
+			name:        "bundle env var with gate disabled",
+			gateEnabled: false,
+			env:         map[string]string{"K8S_SPIFFE_CREDENTIALS_BUNDLE": "/var/run/workload-identity/credentials.pem"},
+			want:        false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.ClientsAllowServiceAccountCertificates, tc.gateEnabled)
+			t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+			t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+			t.Setenv("K8S_SPIFFE_CREDENTIALS_BUNDLE", "")
+			t.Setenv("K8S_SPIFFE_KEY", "")
+			t.Setenv("K8S_SPIFFE_CERTIFICATE_CHAIN", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if got := (&inClusterClientConfig{}).Possible(); got != tc.want {
+				t.Errorf("Possible() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeferredLoadingClientConfigInTokenlessPodWithServiceAccountCertificate(t *testing.T) {
+	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err == nil {
+		t.Skip("service account token file exists on this host")
+	}
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.ClientsAllowServiceAccountCertificates, true)
+
+	dir := t.TempDir()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test-pod"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("MarshalPKCS8PrivateKey: %v", err)
+	}
+	bundleFile := filepath.Join(dir, "credentials.pem")
+	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})...)
+	if err := os.WriteFile(bundleFile, bundle, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+	t.Setenv("K8S_SPIFFE_CREDENTIALS_BUNDLE", bundleFile)
+	t.Setenv("HOME", dir)
+	t.Setenv("KUBECONFIG", filepath.Join(dir, "does-not-exist"))
+	t.Setenv("KUBERNETES_MASTER", "")
+
+	loadingRules := NewDefaultClientConfigLoadingRules()
+	loadingRules.DefaultClientConfig = &DefaultClientConfig
+	loader := NewNonInteractiveDeferredLoadingClientConfig(loadingRules, &ConfigOverrides{ClusterDefaults: ClusterDefaults})
+	cfg, err := loader.ClientConfig()
+	if err != nil {
+		t.Fatalf("ClientConfig() unexpected error: %v", err)
+	}
+	if cfg.Host != "https://10.96.0.1:443" || cfg.CertFile != bundleFile || cfg.KeyFile != bundleFile {
+		t.Errorf("Unexpected in-cluster config from deferred loader: Host=%q CertFile=%q KeyFile=%q", cfg.Host, cfg.CertFile, cfg.KeyFile)
 	}
 }
 

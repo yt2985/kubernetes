@@ -386,8 +386,31 @@ func (c *certificateCacheEntry) isStale() bool {
 }
 
 func newCertificateCacheEntry(certFile, keyFile string) certificateCacheEntry {
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	cert, err := loadX509KeyPair(certFile, keyFile)
 	return certificateCacheEntry{cert: &cert, err: err, birth: time.Now()}
+}
+
+// loadX509KeyPair works like tls.LoadX509KeyPair, but tolerates reading the
+// files in the middle of a rotation that replaces both, such as kubelet's
+// rotation of a podCertificate projected volume. When certFile and keyFile are
+// the same file, such as the volume's credential bundle, it reads the file only
+// once, so that the certificate and the key always come from the same version.
+// Otherwise, if the first attempt fails, it reads both files again, because
+// the two reads may have fallen on either side of the replacement and paired a
+// new key with an old certificate.
+func loadX509KeyPair(certFile, keyFile string) (tls.Certificate, error) {
+	if certFile != keyFile {
+		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			cert, err = tls.LoadX509KeyPair(certFile, keyFile)
+		}
+		return cert, err
+	}
+	data, err := os.ReadFile(certFile)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.X509KeyPair(data, data)
 }
 
 // cachingCertificateLoader ensures that we don't hammer the filesystem when opening many connections

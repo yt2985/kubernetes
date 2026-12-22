@@ -57,6 +57,7 @@ import (
 	"k8s.io/client-go/informers"
 	clientset "k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 	certutil "k8s.io/client-go/util/cert"
 	"k8s.io/client-go/util/keyutil"
 	"k8s.io/ktesting"
@@ -187,6 +188,99 @@ func TestServiceAccountCertificateAuthentication(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("Unexpected user info (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("client-go loads the certificate from podCertificate files", func(t *testing.T) {
+		// A podCertificate projected volume writes the private key, followed
+		// by the certificate chain, to a single credential bundle file, or the
+		// key and the chain to separate files. rest.InClusterConfig sets
+		// CertFile and KeyFile to the bundle, or to the separate files.
+		keyPEM := encodeKey(t, key)
+		bundleFile := writeTempFile(t, "credentials.pem", append(keyPEM, chainPEM...))
+		for _, tc := range []struct {
+			name, certFile, keyFile string
+		}{
+			{name: "credential bundle", certFile: bundleFile, keyFile: bundleFile},
+			{name: "separate files", certFile: writeTempFile(t, "chain.pem", chainPEM), keyFile: writeTempFile(t, "key.pem", keyPEM)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fileConfig := restclient.AnonymousClientConfig(server.ClientConfig)
+				fileConfig.CertFile = tc.certFile
+				fileConfig.KeyFile = tc.keyFile
+				client, err := clientset.NewForConfig(fileConfig)
+				if err != nil {
+					t.Fatalf("Failed to create the client: %v", err)
+				}
+				userInfo, err := whoAmI(tCtx, client)
+				if err != nil {
+					t.Fatalf("Failed to authenticate with the certificate files: %v", err)
+				}
+				if want := "system:serviceaccount:" + namespace + ":" + sa.Name; userInfo.Username != want {
+					t.Errorf("Expected user %q, got %q", want, userInfo.Username)
+				}
+			})
+		}
+	})
+
+	t.Run("client-go reloads rotated podCertificate files", func(t *testing.T) {
+		origRefresh := transport.CertCallbackRefreshDuration
+		transport.CertCallbackRefreshDuration = time.Second
+		defer func() { transport.CertCallbackRefreshDuration = origRefresh }()
+
+		for _, layout := range []string{"credential bundle", "separate files"} {
+			t.Run(layout, func(t *testing.T) {
+				chain1, key1 := ca.issue(t, serviceAccountTemplate(t, trustDomain, podIdentity(sa, pod, node)))
+				chain2, key2 := ca.issue(t, serviceAccountTemplate(t, trustDomain, podIdentity(sa, pod, node)))
+				wantID1 := credentialID(t, chain1)
+				wantID2 := credentialID(t, chain2)
+				if wantID1 == wantID2 {
+					t.Fatalf("Expected distinct credential IDs for rotated certificates, got %q", wantID1)
+				}
+
+				var certFile, keyFile string
+				if layout == "credential bundle" {
+					bundleFile := writeTempFile(t, "credentials.pem", slices.Concat(key1, chain1))
+					certFile, keyFile = bundleFile, bundleFile
+				} else {
+					certFile = writeTempFile(t, "chain.pem", chain1)
+					keyFile = writeTempFile(t, "key.pem", key1)
+				}
+
+				fileConfig := restclient.AnonymousClientConfig(server.ClientConfig)
+				fileConfig.CertFile = certFile
+				fileConfig.KeyFile = keyFile
+				client, err := clientset.NewForConfig(fileConfig)
+				if err != nil {
+					t.Fatalf("Failed to create the client: %v", err)
+				}
+
+				userInfo, err := whoAmI(tCtx, client)
+				if err != nil {
+					t.Fatalf("Failed to authenticate before rotation: %v", err)
+				}
+				if diff := cmp.Diff(authenticationv1.ExtraValue{wantID1}, userInfo.Extra["authentication.kubernetes.io/credential-id"]); diff != "" {
+					t.Fatalf("Unexpected credential ID before rotation (-want +got):\n%s", diff)
+				}
+
+				if layout == "credential bundle" {
+					replaceFile(t, certFile, slices.Concat(key2, chain2))
+				} else {
+					replaceFile(t, certFile, chain2)
+					replaceFile(t, keyFile, key2)
+				}
+
+				if err := wait.PollUntilContextTimeout(tCtx, 200*time.Millisecond, wait.ForeverTestTimeout, false, func(ctx context.Context) (bool, error) {
+					userInfo, err := whoAmI(ctx, client)
+					if err != nil {
+						t.Logf("Request failed while waiting for client-go to rotate certificate: %v", err)
+						return false, nil
+					}
+					return slices.Equal(userInfo.Extra["authentication.kubernetes.io/credential-id"], authenticationv1.ExtraValue{wantID2}), nil
+				}); err != nil {
+					t.Fatalf("client-go never switched to the rotated certificate (%s): %v", wantID2, err)
+				}
+			})
 		}
 	})
 
@@ -803,6 +897,29 @@ func writeTempFile(t *testing.T, name string, data []byte) string {
 		t.Fatalf("Failed to write %s: %v", name, err)
 	}
 	return path
+}
+
+// replaceFile atomically replaces path by writing a sibling file and renaming
+// it into place, as kubelet does when rotating a projected volume.
+func replaceFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		t.Fatalf("Failed to write %s: %v", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatalf("Failed to replace %s: %v", path, err)
+	}
+}
+
+func credentialID(t *testing.T, chainPEM []byte) string {
+	t.Helper()
+	chain, err := certutil.ParseCertsPEM(chainPEM)
+	if err != nil || len(chain) == 0 {
+		t.Fatalf("Failed to parse certificate chain: %v", err)
+	}
+	fingerprint := sha256.Sum256(chain[0].Raw)
+	return "X509SHA256=" + hex.EncodeToString(fingerprint[:])
 }
 
 func waitForTrustAnchors(ctx context.Context, t *testing.T, adminClient clientset.Interface, config *restclient.Config, wantPresent, wantAbsent []*testCA) {

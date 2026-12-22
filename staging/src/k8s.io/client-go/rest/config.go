@@ -18,6 +18,7 @@ package rest
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -556,41 +557,138 @@ func DefaultKubernetesUserAgent() string {
 		adjustCommit(version.Get().GitCommit))
 }
 
+// Environment variables that name the files of a pod's service account
+// certificate, as written by a podCertificate projected volume.
+const (
+	// spiffeCredentialBundleEnvVar names the credential bundle, a single
+	// file that holds the private key followed by the certificate chain.
+	spiffeCredentialBundleEnvVar = "K8S_SPIFFE_CREDENTIALS_BUNDLE"
+	// spiffeKeyEnvVar and spiffeCertificateChainEnvVar name a separate private
+	// key file and certificate chain file.
+	spiffeKeyEnvVar              = "K8S_SPIFFE_KEY"
+	spiffeCertificateChainEnvVar = "K8S_SPIFFE_CERTIFICATE_CHAIN"
+)
+
 // InClusterConfig returns a config object which uses the service account
 // kubernetes gives to pods. It's intended for clients that expect to be
 // running inside a pod running on kubernetes. It will return ErrNotInCluster
 // if called from a process not running in a kubernetes environment.
+//
+// By default, the config authenticates with the pod's service account token.
+// If the ClientsAllowServiceAccountCertificates feature gate is enabled and
+// environment variables name the files of the pod's service account
+// certificate, it authenticates with that certificate instead, and doesn't
+// send the token. The files are those that a podCertificate projected volume
+// writes:
+//   - K8S_SPIFFE_CREDENTIALS_BUNDLE names the credential bundle at the volume's
+//     credentialBundlePath: a PEM-encoded private key, followed by the
+//     certificate chain. This is the preferred form, because the key and the
+//     chain are always read together.
+//   - Alternatively, K8S_SPIFFE_KEY and K8S_SPIFFE_CERTIFICATE_CHAIN name the
+//     files at the volume's keyPath and certificateChainPath. They are ignored
+//     if K8S_SPIFFE_CREDENTIALS_BUNDLE is set.
+//
+// The config reloads the files when they change.
 func InClusterConfig() (*Config, error) {
 	const (
 		tokenFile  = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 		rootCAFile = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 	)
+	return inClusterConfig(tokenFile, rootCAFile)
+}
+
+func inClusterConfig(tokenFile, rootCAFile string) (*Config, error) {
 	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 	if len(host) == 0 || len(port) == 0 {
 		return nil, ErrNotInCluster
 	}
 
-	token, err := os.ReadFile(tokenFile)
+	config := &Config{
+		// TODO: switch to using cluster DNS.
+		Host: "https://" + net.JoinHostPort(host, port),
+	}
+	certFile, keyFile, err := serviceAccountCertificateFiles()
 	if err != nil {
 		return nil, err
 	}
-
-	tlsClientConfig := TLSClientConfig{}
+	if len(certFile) > 0 {
+		config.CertFile = certFile
+		config.KeyFile = keyFile
+	} else {
+		token, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return nil, err
+		}
+		config.BearerToken = string(token)
+		config.BearerTokenFile = tokenFile
+	}
 
 	if _, err := certutil.NewPool(rootCAFile); err != nil {
 		//nolint:logcheck // The decision to log this instead of returning an error goes back to ~2016. It's part of the client-go API now, so not changing it just to support contextual logging.
 		klog.Errorf("Expected to load root CA config from %s, but got err: %v", rootCAFile, err)
 	} else {
-		tlsClientConfig.CAFile = rootCAFile
+		config.CAFile = rootCAFile
 	}
+	return config, nil
+}
 
-	return &Config{
-		// TODO: switch to using cluster DNS.
-		Host:            "https://" + net.JoinHostPort(host, port),
-		TLSClientConfig: tlsClientConfig,
-		BearerToken:     string(token),
-		BearerTokenFile: tokenFile,
-	}, nil
+// serviceAccountCertificateFiles returns the certificate chain file and the
+// private key file of the pod's service account certificate, as named by the
+// environment, or empty strings if the pod authenticates with its token. It
+// checks the files now, so that a missing or malformed file fails here rather
+// than on the first request.
+func serviceAccountCertificateFiles() (certFile, keyFile string, err error) {
+	if !features.FeatureGates().Enabled(features.ClientsAllowServiceAccountCertificates) {
+		return "", "", nil
+	}
+	bundle := os.Getenv(spiffeCredentialBundleEnvVar)
+	key := os.Getenv(spiffeKeyEnvVar)
+	chain := os.Getenv(spiffeCertificateChainEnvVar)
+	switch {
+	case len(bundle) > 0:
+		// The bundle takes precedence over separate files, because the key and
+		// the certificate chain in it are always read together.
+		if err := checkCredentialBundle(bundle); err != nil {
+			return "", "", fmt.Errorf("unable to load the service account certificate from %s=%s: %w", spiffeCredentialBundleEnvVar, bundle, err)
+		}
+		// The bundle holds both the key and the certificate chain, so that
+		// they are always read together, even while kubelet rotates them.
+		return bundle, bundle, nil
+	case len(key) > 0 && len(chain) > 0:
+		if err := checkKeyPair(chain, key); err != nil {
+			return "", "", fmt.Errorf("unable to load the service account certificate from %s=%s and %s=%s: %w", spiffeCertificateChainEnvVar, chain, spiffeKeyEnvVar, key, err)
+		}
+		return chain, key, nil
+	case len(key) > 0 || len(chain) > 0:
+		return "", "", fmt.Errorf("%s and %s must be set together", spiffeKeyEnvVar, spiffeCertificateChainEnvVar)
+	default:
+		return "", "", nil
+	}
+}
+
+// checkCredentialBundle checks that the file holds a private key and the
+// certificate chain that matches it.
+func checkCredentialBundle(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	_, err = tls.X509KeyPair(data, data)
+	return err
+}
+
+// checkKeyPair checks that keyFile holds a private key, and certFile the
+// certificate chain that matches it.
+func checkKeyPair(certFile, keyFile string) error {
+	_, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		// kubelet replaces both files at once when it rotates the
+		// certificate, but the two reads can fall on either side of the
+		// replacement, which pairs a new key with an old certificate. A
+		// second read sees a consistent pair.
+		_, err = tls.LoadX509KeyPair(certFile, keyFile)
+	}
+	return err
 }
 
 // IsConfigTransportTLS returns true if and only if the provided

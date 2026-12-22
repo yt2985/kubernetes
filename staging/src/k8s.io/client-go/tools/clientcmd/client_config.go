@@ -25,6 +25,7 @@ import (
 	"strings"
 	"unicode"
 
+	clientfeatures "k8s.io/client-go/features"
 	restclient "k8s.io/client-go/rest"
 	clientauth "k8s.io/client-go/tools/auth"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -635,6 +636,13 @@ func (config *inClusterClientConfig) ClientConfig() (*restclient.Config, error) 
 		if len(config.overrides.AuthInfo.Token) > 0 || len(config.overrides.AuthInfo.TokenFile) > 0 {
 			icc.BearerToken = config.overrides.AuthInfo.Token
 			icc.BearerTokenFile = config.overrides.AuthInfo.TokenFile
+			// Clear any in-cluster client certificate (such as a service account
+			// certificate) so the explicit token override takes effect instead of
+			// being shadowed by certificate authentication.
+			icc.CertFile = ""
+			icc.KeyFile = ""
+			icc.CertData = nil
+			icc.KeyData = nil
 		}
 		if certificateAuthorityFile := config.overrides.ClusterInfo.CertificateAuthority; len(certificateAuthorityFile) > 0 {
 			icc.TLSClientConfig.CAFile = certificateAuthorityFile
@@ -667,10 +675,17 @@ func (config *inClusterClientConfig) ConfigAccess() ConfigAccess {
 
 // Possible returns true if loading an inside-kubernetes-cluster is possible.
 func (config *inClusterClientConfig) Possible() bool {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" || os.Getenv("KUBERNETES_SERVICE_PORT") == "" {
+		return false
+	}
+	if clientfeatures.FeatureGates().Enabled(clientfeatures.ClientsAllowServiceAccountCertificates) {
+		if len(os.Getenv("K8S_SPIFFE_CREDENTIALS_BUNDLE")) > 0 ||
+			(len(os.Getenv("K8S_SPIFFE_KEY")) > 0 && len(os.Getenv("K8S_SPIFFE_CERTIFICATE_CHAIN")) > 0) {
+			return true
+		}
+	}
 	fi, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token")
-	return os.Getenv("KUBERNETES_SERVICE_HOST") != "" &&
-		os.Getenv("KUBERNETES_SERVICE_PORT") != "" &&
-		err == nil && !fi.IsDir()
+	return err == nil && !fi.IsDir()
 }
 
 // BuildConfigFromFlags is a helper function that builds configs from a master
