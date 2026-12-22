@@ -29,6 +29,7 @@ import (
 	certificatesv1beta1 "k8s.io/api/certificates/v1beta1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	sacert "k8s.io/apiserver/pkg/authentication/serviceaccount/certificate"
 	"k8s.io/apiserver/pkg/server/dynamiccertificates"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/component-base/featuregate"
@@ -40,6 +41,7 @@ import (
 	ctbpublisher "k8s.io/kubernetes/pkg/controller/certificates/clustertrustbundlepublisher"
 	"k8s.io/kubernetes/pkg/controller/certificates/podcertssigner"
 	"k8s.io/kubernetes/pkg/controller/certificates/rootcacertpublisher"
+	"k8s.io/kubernetes/pkg/controller/certificates/serviceaccountsigner"
 	"k8s.io/kubernetes/pkg/controller/certificates/signer"
 	csrsigningconfig "k8s.io/kubernetes/pkg/controller/certificates/signer/config"
 	"k8s.io/kubernetes/pkg/features"
@@ -454,6 +456,83 @@ func newKubeServiceCASignerControllers(ctx context.Context, controllerContext Co
 		concurrentRun(
 			func(ctx context.Context) {
 				serviceCATrustBundle.Run(ctx, 1)
+			},
+			func(ctx context.Context) {
+				signer.Run(ctx, 5)
+			},
+			publisher.Run,
+		),
+		controllerName,
+	), nil
+}
+
+func newServiceAccountCertificateSignerDescriptor() *ControllerDescriptor {
+	return &ControllerDescriptor{
+		name:                 names.ServiceAccountCertificateSigner,
+		constructor:          newServiceAccountCertificateSignerController,
+		requiredFeatureGates: []featuregate.Feature{features.ServiceAccountCertificateSigner},
+	}
+}
+
+// newServiceAccountCertificateSignerController runs the
+// kubernetes.io/service-account-identity signer, which issues service account
+// certificates for PodCertificateRequests, and publishes the signer's trust
+// anchors in a ClusterTrustBundle.
+func newServiceAccountCertificateSignerController(ctx context.Context, controllerContext ControllerContext, controllerName string) (Controller, error) {
+	cfg := controllerContext.ComponentConfig.ServiceAccountCertificateSigner
+	// Validation ensures that the files are set together.
+	if len(cfg.SigningCertFile) == 0 || len(cfg.SigningKeyFile) == 0 || len(cfg.TrustBundleFile) == 0 {
+		klog.FromContext(ctx).Info("Skipping the service account certificate signer because its signing certificate, signing key, or trust bundle file is not set", "signerName", sacert.SignerName)
+		return nil, nil
+	}
+
+	client, err := controllerContext.NewClient(controllerName)
+	if err != nil {
+		return nil, err
+	}
+
+	mapper, err := serviceaccountsigner.NewTemplateMapper(
+		cfg.SPIFFETrustDomain,
+		client.CoreV1(),
+		controllerContext.InformerFactory.Core().V1().ServiceAccounts(),
+		clock.RealClock{},
+	)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := podcertssigner.NewPodCertificatesSigner(
+		ctx,
+		sacert.SignerName,
+		cfg.SigningCertFile,
+		cfg.SigningKeyFile,
+		mapper,
+		client,
+		controllerContext.InformerFactory.Core().V1().Pods(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the %s signer: %w", sacert.SignerName, err)
+	}
+	signer.SetMetrics(serviceaccountsigner.Metrics())
+
+	trustBundle, err := dynamiccertificates.NewDynamicCAContentFromFile("service-account-certificate-trust-bundle", cfg.TrustBundleFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the trust bundle of the %s signer: %w", sacert.SignerName, err)
+	}
+	publisher, err := ctbpublisher.NewGAClusterTrustBundlePublisherWithLabels(
+		klog.FromContext(ctx),
+		sacert.SignerName,
+		serviceaccountsigner.TrustBundleLabels(cfg.SPIFFETrustDomain),
+		trustBundle,
+		client,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the ClusterTrustBundle publisher of the %s signer: %w", sacert.SignerName, err)
+	}
+
+	return newControllerLoop(
+		concurrentRun(
+			func(ctx context.Context) {
+				trustBundle.Run(ctx, 1)
 			},
 			func(ctx context.Context) {
 				signer.Run(ctx, 5)

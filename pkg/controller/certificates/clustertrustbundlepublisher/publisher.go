@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,11 @@ type ClusterTrustBundlePublisher[T clusterTrustBundle] struct {
 	signerName string
 	ca         dynamiccertificates.CAContentProvider
 
+	// bundleLabels are set on the published bundle. The publisher only manages
+	// the signer's bundles that carry all of these labels.
+	bundleLabels   map[string]string
+	bundleSelector labels.Selector
+
 	client clusterTrustBundlesClient[T]
 
 	ctbInformer     cache.SharedIndexInformer
@@ -88,10 +94,11 @@ type clusterTrustBundlesLister[T clusterTrustBundle] interface {
 }
 
 type clusterTrustBundleHandlers[T clusterTrustBundle] interface {
-	createClusterTrustBundle(bundleName, signerName, trustBundle string) *T
-	updateWithTrustBundle(ctbObject *T, newBundle string) *T
+	createClusterTrustBundle(bundleName, signerName, trustBundle string, bundleLabels map[string]string) *T
+	updateWithTrustBundle(ctbObject *T, newBundle string, bundleLabels map[string]string) *T
 	containsTrustBundle(ctbObject *T, bundle string) bool
 	getName(ctbObject *T) string
+	getLabels(ctbObject *T) map[string]string
 }
 
 var _ clusterTrustBundleHandlers[certificatesv1.ClusterTrustBundle] = &gaHandlers{}
@@ -102,10 +109,11 @@ var _ clusterTrustBundleHandlers[certificatesv1alpha1.ClusterTrustBundle] = &alp
 // clusterTrustBundles
 type gaHandlers struct{}
 
-func (w *gaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string) *certificatesv1.ClusterTrustBundle {
+func (w *gaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string, bundleLabels map[string]string) *certificatesv1.ClusterTrustBundle {
 	return &certificatesv1.ClusterTrustBundle{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: bundleName,
+			Name:   bundleName,
+			Labels: maps.Clone(bundleLabels),
 		},
 		Spec: certificatesv1.ClusterTrustBundleSpec{
 			SignerName:  signerName,
@@ -114,9 +122,10 @@ func (w *gaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundl
 	}
 }
 
-func (w *gaHandlers) updateWithTrustBundle(ctbObject *certificatesv1.ClusterTrustBundle, newBundle string) *certificatesv1.ClusterTrustBundle {
+func (w *gaHandlers) updateWithTrustBundle(ctbObject *certificatesv1.ClusterTrustBundle, newBundle string, bundleLabels map[string]string) *certificatesv1.ClusterTrustBundle {
 	newObj := ctbObject.DeepCopy()
 	newObj.Spec.TrustBundle = newBundle
+	newObj.Labels = withLabels(newObj.Labels, bundleLabels)
 	return newObj
 }
 
@@ -128,14 +137,19 @@ func (w *gaHandlers) getName(ctbObject *certificatesv1.ClusterTrustBundle) strin
 	return ctbObject.Name
 }
 
+func (w *gaHandlers) getLabels(ctbObject *certificatesv1.ClusterTrustBundle) map[string]string {
+	return ctbObject.Labels
+}
+
 // betaHandlers groups the `clusterTrustBundleHandlers` for the v1beta1 API of
 // clusterTrustBundles
 type betaHandlers struct{}
 
-func (w *betaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string) *certificatesv1beta1.ClusterTrustBundle {
+func (w *betaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string, bundleLabels map[string]string) *certificatesv1beta1.ClusterTrustBundle {
 	return &certificatesv1beta1.ClusterTrustBundle{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: bundleName,
+			Name:   bundleName,
+			Labels: maps.Clone(bundleLabels),
 		},
 		Spec: certificatesv1beta1.ClusterTrustBundleSpec{
 			SignerName:  signerName,
@@ -144,9 +158,10 @@ func (w *betaHandlers) createClusterTrustBundle(bundleName, signerName, trustBun
 	}
 }
 
-func (w *betaHandlers) updateWithTrustBundle(ctbObject *certificatesv1beta1.ClusterTrustBundle, newBundle string) *certificatesv1beta1.ClusterTrustBundle {
+func (w *betaHandlers) updateWithTrustBundle(ctbObject *certificatesv1beta1.ClusterTrustBundle, newBundle string, bundleLabels map[string]string) *certificatesv1beta1.ClusterTrustBundle {
 	newObj := ctbObject.DeepCopy()
 	newObj.Spec.TrustBundle = newBundle
+	newObj.Labels = withLabels(newObj.Labels, bundleLabels)
 	return newObj
 }
 
@@ -158,14 +173,19 @@ func (w *betaHandlers) getName(ctbObject *certificatesv1beta1.ClusterTrustBundle
 	return ctbObject.Name
 }
 
+func (w *betaHandlers) getLabels(ctbObject *certificatesv1beta1.ClusterTrustBundle) map[string]string {
+	return ctbObject.Labels
+}
+
 // alphaHandlers groups the `clusterTrustBundleHandlers` for the v1alpha1 API of
 // clusterTrustBundles
 type alphaHandlers struct{}
 
-func (w *alphaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string) *certificatesv1alpha1.ClusterTrustBundle {
+func (w *alphaHandlers) createClusterTrustBundle(bundleName, signerName, trustBundle string, bundleLabels map[string]string) *certificatesv1alpha1.ClusterTrustBundle {
 	return &certificatesv1alpha1.ClusterTrustBundle{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: bundleName,
+			Name:   bundleName,
+			Labels: maps.Clone(bundleLabels),
 		},
 		Spec: certificatesv1alpha1.ClusterTrustBundleSpec{
 			SignerName:  signerName,
@@ -174,9 +194,10 @@ func (w *alphaHandlers) createClusterTrustBundle(bundleName, signerName, trustBu
 	}
 }
 
-func (w *alphaHandlers) updateWithTrustBundle(ctbObject *certificatesv1alpha1.ClusterTrustBundle, newBundle string) *certificatesv1alpha1.ClusterTrustBundle {
+func (w *alphaHandlers) updateWithTrustBundle(ctbObject *certificatesv1alpha1.ClusterTrustBundle, newBundle string, bundleLabels map[string]string) *certificatesv1alpha1.ClusterTrustBundle {
 	newObj := ctbObject.DeepCopy()
 	newObj.Spec.TrustBundle = newBundle
+	newObj.Labels = withLabels(newObj.Labels, bundleLabels)
 	return newObj
 }
 
@@ -188,17 +209,52 @@ func (w *alphaHandlers) getName(ctbObject *certificatesv1alpha1.ClusterTrustBund
 	return ctbObject.Name
 }
 
+func (w *alphaHandlers) getLabels(ctbObject *certificatesv1alpha1.ClusterTrustBundle) map[string]string {
+	return ctbObject.Labels
+}
+
+// withLabels returns objLabels with every key and value of bundleLabels set.
+// It may modify objLabels.
+func withLabels(objLabels, bundleLabels map[string]string) map[string]string {
+	if len(bundleLabels) == 0 {
+		return objLabels
+	}
+	if objLabels == nil {
+		objLabels = make(map[string]string, len(bundleLabels))
+	}
+	maps.Copy(objLabels, bundleLabels)
+	return objLabels
+}
+
 type caContentListener func()
 
 func (f caContentListener) Enqueue() {
 	f()
 }
 
-// NewBetaClusterTrustBundlePublisher sets up a ClusterTrustBundlePublisher for the
+// NewGAClusterTrustBundlePublisher sets up a ClusterTrustBundlePublisher for the
 // v1 API
 func NewGAClusterTrustBundlePublisher(
 	logger klog.Logger,
 	signerName string,
+	caProvider dynamiccertificates.CAContentProvider,
+	kubeClient clientset.Interface,
+) (
+	PublisherRunner,
+	error,
+) {
+	return NewGAClusterTrustBundlePublisherWithLabels(logger, signerName, nil, caProvider, kubeClient)
+}
+
+// NewGAClusterTrustBundlePublisherWithLabels sets up a ClusterTrustBundlePublisher
+// for the v1 API that sets bundleLabels on the bundle that it publishes. The
+// publisher only replaces and deletes the signer's bundles that carry all of
+// bundleLabels. It leaves the signer's other bundles alone, such as bundles
+// that a cluster administrator created for another trust domain.
+func NewGAClusterTrustBundlePublisherWithLabels(
+	logger klog.Logger,
+	signerName string,
+	bundleLabels map[string]string,
 	caProvider dynamiccertificates.CAContentProvider,
 	kubeClient clientset.Interface,
 ) (
@@ -213,6 +269,7 @@ func NewGAClusterTrustBundlePublisher(
 	return newClusterTrustBundlePublisher(
 		logger,
 		signerName,
+		bundleLabels,
 		caProvider,
 		kubeClient.CertificatesV1().ClusterTrustBundles(),
 		ctbInformer,
@@ -241,6 +298,7 @@ func NewBetaClusterTrustBundlePublisher(
 	return newClusterTrustBundlePublisher(
 		logger,
 		signerName,
+		nil,
 		caProvider,
 		kubeClient.CertificatesV1beta1().ClusterTrustBundles(),
 		ctbInformer,
@@ -269,6 +327,7 @@ func NewAlphaClusterTrustBundlePublisher(
 	return newClusterTrustBundlePublisher(
 		logger,
 		signerName,
+		nil,
 		caProvider,
 		kubeClient.CertificatesV1alpha1().ClusterTrustBundles(),
 		ctbInformer,
@@ -279,10 +338,11 @@ func NewAlphaClusterTrustBundlePublisher(
 
 // NewClusterTrustBundlePublisher creates and maintains a cluster trust bundle object
 // for a signer named `signerName`. The cluster trust bundle object contains the
-// CA from the `caProvider` in its .spec.TrustBundle.
+// CA from the `caProvider` in its .spec.TrustBundle, and carries `bundleLabels`.
 func newClusterTrustBundlePublisher[T clusterTrustBundle](
 	logger klog.Logger,
 	signerName string,
+	bundleLabels map[string]string,
 	caProvider dynamiccertificates.CAContentProvider,
 	bundleClient clusterTrustBundlesClient[T],
 	ctbInformer cache.SharedIndexInformer,
@@ -297,6 +357,9 @@ func newClusterTrustBundlePublisher[T clusterTrustBundle](
 		signerName: signerName,
 		ca:         caProvider,
 		client:     bundleClient,
+
+		bundleLabels:   maps.Clone(bundleLabels),
+		bundleSelector: labels.SelectorFromSet(bundleLabels),
 
 		ctbInformer:     ctbInformer,
 		ctbLister:       ctbLister,
@@ -404,9 +467,9 @@ func (p *ClusterTrustBundlePublisher[T]) syncClusterTrustBundle(ctx context.Cont
 
 	bundle, err := p.ctbLister.Get(bundleName)
 	if apierrors.IsNotFound(err) {
-		_, err = p.client.Create(ctx, p.handlers.createClusterTrustBundle(bundleName, p.signerName, caBundle), metav1.CreateOptions{})
-	} else if err == nil && !p.handlers.containsTrustBundle(bundle, caBundle) {
-		updatedBundle := p.handlers.updateWithTrustBundle(bundle, caBundle)
+		_, err = p.client.Create(ctx, p.handlers.createClusterTrustBundle(bundleName, p.signerName, caBundle, p.bundleLabels), metav1.CreateOptions{})
+	} else if err == nil && (!p.handlers.containsTrustBundle(bundle, caBundle) || !p.bundleSelector.Matches(labels.Set(p.handlers.getLabels(bundle)))) {
+		updatedBundle := p.handlers.updateWithTrustBundle(bundle, caBundle, p.bundleLabels)
 		_, err = p.client.Update(ctx, updatedBundle, metav1.UpdateOptions{})
 	}
 
@@ -414,7 +477,9 @@ func (p *ClusterTrustBundlePublisher[T]) syncClusterTrustBundle(ctx context.Cont
 		return err
 	}
 
-	signerTrustBundles, err := p.ctbLister.List(labels.Everything())
+	// Only consider the bundles that carry the publisher's labels, so that the
+	// signer's other bundles are left alone.
+	signerTrustBundles, err := p.ctbLister.List(p.bundleSelector)
 	if err != nil {
 		return err
 	}

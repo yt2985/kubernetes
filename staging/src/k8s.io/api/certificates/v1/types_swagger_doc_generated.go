@@ -140,7 +140,7 @@ func (PodCertificateRequestList) SwaggerDoc() map[string]string {
 
 var map_PodCertificateRequestSpec = map[string]string{
 	"":                          "PodCertificateRequestSpec describes the certificate request.  All fields are immutable after creation.",
-	"signerName":                "signerName indicates the requested signer.\n\nAll signer names beginning with `kubernetes.io` are reserved for use by the Kubernetes project.  There is currently one well-known signer documented by the Kubernetes project, `kubernetes.io/kube-apiserver-client-pod`, which will issue client certificates understood by kube-apiserver.  It is currently unimplemented.",
+	"signerName":                "signerName indicates the requested signer.\n\nAll signer names beginning with `kubernetes.io` are reserved for use by the Kubernetes project.  Well-known signers documented by the Kubernetes project include `kubernetes.io/service-account-identity`, which issues SPIFFE X.509-SVID certificates for pod service accounts that can be used to authenticate to kube-apiserver, kubelet, and other workloads.",
 	"podName":                   "podName is the name of the pod into which the certificate will be mounted.",
 	"podUID":                    "podUID is the UID of the pod into which the certificate will be mounted.",
 	"serviceAccountName":        "serviceAccountName is the name of the service account the pod is running as.",

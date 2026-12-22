@@ -168,6 +168,9 @@ type KubeControllerManagerConfiguration struct {
 	// SAControllerConfiguration holds configuration for ServiceAccountController
 	// related features.
 	SAController SAControllerConfiguration
+	// ServiceAccountCertificateSigner holds configuration for the
+	// ServiceAccountCertificateSigner controller.
+	ServiceAccountCertificateSigner ServiceAccountCertificateSignerConfiguration
 	// ServiceControllerConfiguration holds configuration for ServiceController
 	// related features.
 	ServiceController serviceconfigv1alpha1.ServiceControllerConfiguration
@@ -513,6 +516,25 @@ type SAControllerConfiguration struct {
 	// rootCAFile is the root certificate authority will be included in service
 	// account's token secret. This must be a valid PEM-encoded CA bundle.
 	RootCAFile string
+}
+
+// ServiceAccountCertificateSignerConfiguration contains configuration knobs for
+// the kubernetes.io/service-account-identity signer controller.
+type ServiceAccountCertificateSignerConfiguration struct {
+	// SigningCertFile is the path to a PEM file with the CA certificate that
+	// signs service account certificates. If the file contains several
+	// certificates, the first one is used.
+	SigningCertFile string
+	// SigningKeyFile is the path to a PEM file with the private key of the
+	// signing CA certificate.
+	SigningKeyFile string
+	// TrustBundleFile is the path to a PEM file with the trust anchors that
+	// verify service account certificates. They are published in a
+	// ClusterTrustBundle.
+	TrustBundleFile string
+	// SPIFFETrustDomain is the SPIFFE trust domain of the issued certificates.
+	// Defaults to "cluster.local".
+	SPIFFETrustDomain string
 }
 
 // ServiceServingSignerConfiguration contains configuration knobs for a generic PodCertsSigner

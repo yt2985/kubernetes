@@ -27,6 +27,8 @@ import "encoding/asn1"
 const (
 	// single-value, string value
 	x509UIDSuffix = 2
+	// certificate extension, DER-encoded UTF8String value
+	podIdentitySuffix = 3
 )
 
 func makeOID(suffix int) asn1.ObjectIdentifier {
@@ -40,4 +42,14 @@ func makeOID(suffix int) asn1.ObjectIdentifier {
 // This element must not appear more than once in a distinguished name, and the value must be a string
 func X509UID() asn1.ObjectIdentifier {
 	return makeOID(x509UIDSuffix)
+}
+
+// PodIdentity returns an OID (1.3.6.1.4.1.57683.3) for an x509 certificate extension that binds a
+// certificate to the pod it was issued to. Service account certificates issued for the
+// kubernetes.io/service-account-identity signer carry this extension.
+//
+// The extension value is a DER-encoded UTF8String that contains a JSON object with the pod's
+// namespace, service account, pod, and node names and UIDs. The extension is not critical.
+func PodIdentity() asn1.ObjectIdentifier {
+	return makeOID(podIdentitySuffix)
 }

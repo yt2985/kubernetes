@@ -46,6 +46,9 @@ func Funcs(codecs runtimeserializer.CodecFactory) []interface{} {
 			if len(obj.ServiceServingSigner.ClusterDomain) == 0 {
 				obj.ServiceServingSigner.ClusterDomain = "cluster.local"
 			}
+			if len(obj.ServiceAccountCertificateSigner.SPIFFETrustDomain) == 0 {
+				obj.ServiceAccountCertificateSigner.SPIFFETrustDomain = "cluster.local"
+			}
 		},
 	}
 }

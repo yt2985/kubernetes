@@ -211,6 +211,7 @@ func NewControllerDescriptors() map[string]*ControllerDescriptor {
 	register(newRootCACertificatePublisherControllerDescriptor())
 	register(newKubeAPIServerSignerClusterTrustBundledPublisherDescriptor())
 	register(newKubeServiceServingSignerDescriptor())
+	register(newServiceAccountCertificateSignerDescriptor())
 	register(newEphemeralVolumeControllerDescriptor())
 
 	// feature gated

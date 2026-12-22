@@ -66,7 +66,32 @@ const (
 
 	refServiceNotFoundReason      = "ServiceNotFound"
 	serviceLabelsNotMatchedReason = "ServiceNotMatched"
+
+	// ResultIssued is recorded when a PodCertificateRequest is issued.
+	ResultIssued = "issued"
+	// ResultDenied is recorded when a PodCertificateRequest is denied.
+	ResultDenied = "denied"
+	// ResultError is recorded when handling a PodCertificateRequest fails with
+	// a retriable error.
+	ResultError = "error"
 )
+
+// SignerMetrics records request outcomes and signing CA expiration for a
+// PodCertsSignerController. All callbacks are optional.
+type SignerMetrics struct {
+	// RecordRequest records a handled PodCertificateRequest, with result
+	// ResultIssued, ResultDenied, or ResultError, and the duration spent
+	// handling it.
+	RecordRequest func(result string, duration time.Duration)
+	// RecordCAExpiration records the NotAfter timestamp of the active signing CA.
+	RecordCAExpiration func(notAfter time.Time)
+}
+
+type caExpirationListener func()
+
+func (f caExpirationListener) Enqueue() {
+	f()
+}
 
 type TemplateMapperDeniedError struct {
 	err    error
@@ -139,6 +164,7 @@ type PodCertsSignerController struct {
 	podListerSynced             func() bool
 
 	certTemplateMapper X509TemplateMapper
+	metrics            SignerMetrics
 
 	eventBroadcaster record.EventBroadcaster
 	eventRecorder    record.EventRecorder
@@ -206,6 +232,22 @@ func NewPodCertificatesSigner(
 	})
 
 	return c, nil
+}
+
+// SetMetrics configures metrics callbacks for the controller. If
+// RecordCAExpiration is set, it is called immediately with the current signing
+// CA's NotAfter and again whenever the signing CA reloads.
+func (s *PodCertsSignerController) SetMetrics(m SignerMetrics) {
+	s.metrics = m
+	if m.RecordCAExpiration != nil {
+		record := func() {
+			if caCert, _ := s.signerCertKeyPair.CurrentCertKeyDeserialized(); caCert != nil {
+				m.RecordCAExpiration(caCert.NotAfter)
+			}
+		}
+		record()
+		s.signerCertKeyPair.AddListener(caExpirationListener(record))
+	}
 }
 
 func (s *PodCertsSignerController) enqueue(obj any) {
@@ -301,7 +343,7 @@ func (s *PodCertsSignerController) processNextWorkItem(ctx context.Context) bool
 // never recover, e.g. immutable pod fields are set to invalid configuration for
 // the certificate.
 // Any other errors lead to backoff retry.
-func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context, key types.NamespacedName) error {
+func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context, key types.NamespacedName) (retErr error) {
 	logger := klog.FromContext(ctx)
 
 	certReq, err := s.podCertRequestsLister.PodCertificateRequests(key.Namespace).Get(key.Name)
@@ -319,6 +361,17 @@ func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context
 	if isPCRInFinalState(&certReq.Status) {
 		return nil
 	}
+
+	start := time.Now()
+	var result string
+	defer func() {
+		if result == "" && retErr != nil {
+			result = ResultError
+		}
+		if result != "" && s.metrics.RecordRequest != nil {
+			s.metrics.RecordRequest(result, time.Since(start))
+		}
+	}()
 
 	// this would mean a bug in the informer setup
 	if certReq.Spec.SignerName != s.signerName {
@@ -351,6 +404,9 @@ func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context
 			Message:            denied.Error(),
 		}}
 		_, err = s.podCertRequestsClient.PodCertificateRequests(certReqCopy.Namespace).UpdateStatus(ctx, certReqCopy, metav1.UpdateOptions{})
+		if err == nil {
+			result = ResultDenied
+		}
 		return err
 	}
 	if event != nil {
@@ -361,6 +417,12 @@ func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context
 	}
 
 	caCert, caPrivKey := s.signerCertKeyPair.CurrentCertKeyDeserialized()
+	if caCert == nil || caPrivKey == nil {
+		return errors.New("signing CA certificate or key is not loaded")
+	}
+	if time.Now().After(caCert.NotAfter) {
+		return fmt.Errorf("signing CA certificate expired at %s", caCert.NotAfter.UTC().Format(time.RFC3339))
+	}
 	cert, err := x509.CreateCertificate(rand.Reader, templateToSign, caCert, templateToSign.PublicKey, caPrivKey)
 	if err != nil {
 		return fmt.Errorf("failed to sign cert: %w", err)
@@ -391,6 +453,9 @@ func (s *PodCertsSignerController) syncPodCertificateRequest(ctx context.Context
 	}
 
 	_, err = s.podCertRequestsClient.PodCertificateRequests(certReqCopy.Namespace).UpdateStatus(ctx, certReqCopy, metav1.UpdateOptions{})
+	if err == nil {
+		result = ResultIssued
+	}
 	return err
 }
 

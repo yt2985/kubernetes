@@ -68,6 +68,7 @@ import (
 	kubecontrollerconfig "k8s.io/kubernetes/cmd/kube-controller-manager/app/config"
 	kubectrlmgrconfig "k8s.io/kubernetes/pkg/controller/apis/config"
 	podcertssignerconfig "k8s.io/kubernetes/pkg/controller/certificates/podcertssigner/config"
+	serviceaccountsignerconfig "k8s.io/kubernetes/pkg/controller/certificates/serviceaccountsigner/config"
 	csrsigningconfig "k8s.io/kubernetes/pkg/controller/certificates/signer/config"
 	cronjobconfig "k8s.io/kubernetes/pkg/controller/cronjob/config"
 	daemonconfig "k8s.io/kubernetes/pkg/controller/daemon/config"
@@ -190,6 +191,10 @@ var args = []string{
 	"--route-reconciliation-period=30s",
 	"--secondary-node-eviction-rate=0.05",
 	"--service-account-private-key-file=/service-account-private-key",
+	"--service-account-certificate-signing-cert=/var/certs/service-account-identity.crt",
+	"--service-account-certificate-signing-key=/var/certs/service-account-identity.key",
+	"--service-account-certificate-trust-bundle=/var/certs/service-account-identity-trust-bundle.pem",
+	"--service-account-spiffe-trust-domain=cluster-a.example.com",
 	"--service-serving-signer-cert=/var/certs/service-serving.crt",
 	"--service-serving-signer-key=/var/certs/service-serving.key",
 	"--service-serving-trust-bundle=/var/certs/trust-bundle.pem",
@@ -450,6 +455,14 @@ func TestAddFlags(t *testing.T) {
 			&serviceaccountconfig.SAControllerConfiguration{
 				ServiceAccountKeyFile:  "/service-account-private-key",
 				ConcurrentSATokenSyncs: 10,
+			},
+		},
+		ServiceAccountCertificateSigner: &ServiceAccountCertificateSignerOptions{
+			ServiceAccountCertificateSignerConfiguration: &serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{
+				SigningCertFile:   "/var/certs/service-account-identity.crt",
+				SigningKeyFile:    "/var/certs/service-account-identity.key",
+				TrustBundleFile:   "/var/certs/service-account-identity-trust-bundle.pem",
+				SPIFFETrustDomain: "cluster-a.example.com",
 			},
 		},
 		ServiceServingSigner: &ServiceServingSignerOptions{
@@ -793,6 +806,12 @@ func TestApplyTo(t *testing.T) {
 			SAController: serviceaccountconfig.SAControllerConfiguration{
 				ServiceAccountKeyFile:  "/service-account-private-key",
 				ConcurrentSATokenSyncs: 10,
+			},
+			ServiceAccountCertificateSigner: serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{
+				SigningCertFile:   "/var/certs/service-account-identity.crt",
+				SigningKeyFile:    "/var/certs/service-account-identity.key",
+				TrustBundleFile:   "/var/certs/service-account-identity-trust-bundle.pem",
+				SPIFFETrustDomain: "cluster-a.example.com",
 			},
 			ServiceServingSigner: podcertssignerconfig.ServiceServingSignerConfiguration{
 				CACertPath:    "/var/certs/service-serving.crt",

@@ -1929,6 +1929,12 @@
     lockToDefault: true
     preRelease: Deprecated
     version: "1.36"
+- name: ServiceAccountCertificateSigner
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Alpha
+    version: "1.39"
 - name: ServiceAccountNodeAudienceRestriction
   versionedSpecs:
   - default: false

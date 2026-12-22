@@ -17,11 +17,27 @@ limitations under the License.
 package app
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	"k8s.io/client-go/informers"
+	fakeclientset "k8s.io/client-go/kubernetes/fake"
+	certutil "k8s.io/client-go/util/cert"
+	"k8s.io/client-go/util/keyutil"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
+	"k8s.io/klog/v2/ktesting"
+	"k8s.io/kubernetes/cmd/kube-controller-manager/names"
+	serviceaccountsignerconfig "k8s.io/kubernetes/pkg/controller/certificates/serviceaccountsigner/config"
 	csrsigningconfig "k8s.io/kubernetes/pkg/controller/certificates/signer/config"
+	"k8s.io/kubernetes/pkg/features"
 )
 
 func TestCertSpecified(t *testing.T) {
@@ -306,4 +322,147 @@ func TestCertSpecified(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestServiceAccountCertificateSignerController(t *testing.T) {
+	certFile, keyFile := writeTestCA(t)
+
+	for _, tc := range []struct {
+		name             string
+		config           serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration
+		expectController bool
+		expectErr        bool
+	}{
+		{
+			name:   "skipped when no files are set",
+			config: serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{SPIFFETrustDomain: "cluster.local"},
+		},
+		{
+			name: "started when all files are set",
+			config: serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{
+				SigningCertFile:   certFile,
+				SigningKeyFile:    keyFile,
+				TrustBundleFile:   certFile,
+				SPIFFETrustDomain: "cluster.local",
+			},
+			expectController: true,
+		},
+		{
+			name: "fails when the trust bundle file doesn't exist",
+			config: serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{
+				SigningCertFile:   certFile,
+				SigningKeyFile:    keyFile,
+				TrustBundleFile:   filepath.Join(t.TempDir(), "missing.pem"),
+				SPIFFETrustDomain: "cluster.local",
+			},
+			expectErr: true,
+		},
+		{
+			name: "fails with an invalid trust domain",
+			config: serviceaccountsignerconfig.ServiceAccountCertificateSignerConfiguration{
+				SigningCertFile:   certFile,
+				SigningKeyFile:    keyFile,
+				TrustBundleFile:   certFile,
+				SPIFFETrustDomain: "Cluster.Local",
+			},
+			expectErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ctx := ktesting.NewTestContext(t)
+			clientset := fakeclientset.NewClientset()
+			controllerCtx := ControllerContext{
+				ClientBuilder:   TestClientBuilder{clientset: clientset},
+				InformerFactory: informers.NewSharedInformerFactory(clientset, 0),
+			}
+			controllerCtx.ComponentConfig.ServiceAccountCertificateSigner = tc.config
+
+			ctrl, err := newServiceAccountCertificateSignerController(ctx, controllerCtx, names.ServiceAccountCertificateSigner)
+			if tc.expectErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.expectController != (ctrl != nil) {
+				t.Errorf("expected a controller: %t, got %v", tc.expectController, ctrl)
+			}
+		})
+	}
+}
+
+func TestServiceAccountCertificateSignerControllerFeatureGate(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{name: "gate enabled", enabled: true},
+		{name: "gate disabled", enabled: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ServiceAccountCertificateSigner, tc.enabled)
+			_, ctx := ktesting.NewTestContext(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			clientset := fakeclientset.NewClientset()
+			controllerCtx := ControllerContext{
+				ClientBuilder:   TestClientBuilder{clientset: clientset},
+				InformerFactory: informers.NewSharedInformerFactory(clientset, 0),
+			}
+			controllerCtx.ComponentConfig.Generic.Controllers = []string{names.ServiceAccountCertificateSigner}
+
+			constructorCalled := false
+			descriptor := NewControllerDescriptors()[names.ServiceAccountCertificateSigner]
+			descriptor.constructor = func(ctx context.Context, controllerContext ControllerContext, controllerName string) (Controller, error) {
+				constructorCalled = true
+				return newControllerLoop(func(ctx context.Context) {}, controllerName), nil
+			}
+			var healthChecks mockHealthCheckAdder
+			if err := runControllers(ctx, controllerCtx, map[string]*ControllerDescriptor{
+				names.ServiceAccountCertificateSigner: descriptor,
+			}, &healthChecks); err != nil {
+				t.Fatalf("unexpected error starting the controller: %v", err)
+			}
+			if constructorCalled != tc.enabled {
+				t.Errorf("constructor called: %t, want %t", constructorCalled, tc.enabled)
+			}
+		})
+	}
+}
+
+// writeTestCA writes a self-signed CA certificate and its key to PEM files and
+// returns their paths.
+func writeTestCA(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed to generate a key: %v", err)
+	}
+	cert, err := certutil.NewSelfSignedCACert(certutil.Config{CommonName: "service-account-identity-ca"}, key)
+	if err != nil {
+		t.Fatalf("failed to create a CA certificate: %v", err)
+	}
+	certPEM, err := certutil.EncodeCertificates(cert)
+	if err != nil {
+		t.Fatalf("failed to encode the CA certificate: %v", err)
+	}
+	keyPEM, err := keyutil.MarshalPrivateKeyToPEM(key)
+	if err != nil {
+		t.Fatalf("failed to encode the CA key: %v", err)
+	}
+
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "ca.crt")
+	keyFile := filepath.Join(dir, "ca.key")
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatalf("failed to write the CA certificate: %v", err)
+	}
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		t.Fatalf("failed to write the CA key: %v", err)
+	}
+	return certFile, keyFile
 }

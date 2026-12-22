@@ -24,8 +24,10 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
+	"math/big"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -889,4 +891,89 @@ func signStubCSR(t *testing.T, key crypto.Signer) []byte {
 		t.Fatalf("failed to create stub PKCS#10 request: %v", err)
 	}
 	return csr
+}
+
+func TestPodCertsSignerExpiredCAAndMetrics(t *testing.T) {
+	// Write an expired CA cert/key pair.
+	tmpDir := t.TempDir()
+	certPath := filepath.Join(tmpDir, "tls.crt")
+	keyPath := filepath.Join(tmpDir, "tls.key")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	expiredAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "expired-ca"},
+		NotBefore:             expiredAt.Add(-time.Hour),
+		NotAfter:              expiredAt,
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatalf("create CA cert: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse CA cert: %v", err)
+	}
+	keyPEM, err := keyutil.MarshalPrivateKeyToPEM(key)
+	if err != nil {
+		t.Fatalf("marshal key: %v", err)
+	}
+	certPEM, err := certutil.EncodeCertificates(cert)
+	if err != nil {
+		t.Fatalf("encode cert: %v", err)
+	}
+	if err := keyutil.WriteKey(keyPath, keyPEM); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+	if err := certutil.WriteCert(certPath, certPEM); err != nil {
+		t.Fatalf("write cert: %v", err)
+	}
+
+	validTmpl, err := templateFor(eccCSR(t), 3600)
+	if err != nil {
+		t.Fatalf("templateFor: %v", err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "test-ns", UID: "test-uid"}}
+	pcr := newPCRBuilder(t, "test-ns").WithPod("test-pod", "test-uid").B()
+	fakeClient := fake.NewClientset(pod, pcr)
+	podInformer := informers.NewSharedInformerFactory(fakeClient, 0).Core().V1().Pods()
+	if err := podInformer.Informer().GetIndexer().Add(pod); err != nil {
+		t.Fatalf("add pod: %v", err)
+	}
+
+	s, err := NewPodCertificatesSigner(t.Context(), testSignerName, certPath, keyPath, &testCertMapper{tmpl: validTmpl}, fakeClient, podInformer)
+	if err != nil {
+		t.Fatalf("NewPodCertificatesSigner: %v", err)
+	}
+	if err := s.podCertRequestsInformer.GetIndexer().Add(pcr); err != nil {
+		t.Fatalf("add PCR: %v", err)
+	}
+
+	var gotResults []string
+	var gotExpiry time.Time
+	s.SetMetrics(SignerMetrics{
+		RecordRequest: func(result string, _ time.Duration) {
+			gotResults = append(gotResults, result)
+		},
+		RecordCAExpiration: func(notAfter time.Time) {
+			gotExpiry = notAfter
+		},
+	})
+	if !gotExpiry.Equal(expiredAt) {
+		t.Errorf("RecordCAExpiration got %v, want %v", gotExpiry, expiredAt)
+	}
+
+	err = s.syncPodCertificateRequest(t.Context(), types.NamespacedName{Namespace: "test-ns", Name: "pcr-req"})
+	if err == nil || !strings.Contains(err.Error(), "signing CA certificate expired") {
+		t.Fatalf("expected expired CA error, got: %v", err)
+	}
+	if diff := cmp.Diff([]string{ResultError}, gotResults); diff != "" {
+		t.Errorf("unexpected recorded results (-want +got):\n%s", diff)
+	}
 }

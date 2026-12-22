@@ -33,6 +33,7 @@ import (
 	configv1alpha1 "k8s.io/kube-controller-manager/config/v1alpha1"
 	config "k8s.io/kubernetes/pkg/controller/apis/config"
 	podcertssignerconfigv1alpha1 "k8s.io/kubernetes/pkg/controller/certificates/podcertssigner/config/v1alpha1"
+	serviceaccountsignerconfigv1alpha1 "k8s.io/kubernetes/pkg/controller/certificates/serviceaccountsigner/config/v1alpha1"
 	signerconfigv1alpha1 "k8s.io/kubernetes/pkg/controller/certificates/signer/config/v1alpha1"
 	cronjobconfigv1alpha1 "k8s.io/kubernetes/pkg/controller/cronjob/config/v1alpha1"
 	daemonconfigv1alpha1 "k8s.io/kubernetes/pkg/controller/daemon/config/v1alpha1"
@@ -232,6 +233,9 @@ func autoConvert_v1alpha1_KubeControllerManagerConfiguration_To_config_KubeContr
 	if err := serviceaccountconfigv1alpha1.Convert_v1alpha1_SAControllerConfiguration_To_config_SAControllerConfiguration(&in.SAController, &out.SAController, s); err != nil {
 		return err
 	}
+	if err := serviceaccountsignerconfigv1alpha1.Convert_v1alpha1_ServiceAccountCertificateSignerConfiguration_To_config_ServiceAccountCertificateSignerConfiguration(&in.ServiceAccountCertificateSigner, &out.ServiceAccountCertificateSigner, s); err != nil {
+		return err
+	}
 	if err := serviceconfigv1alpha1.Convert_v1alpha1_ServiceControllerConfiguration_To_config_ServiceControllerConfiguration(&in.ServiceController, &out.ServiceController, s); err != nil {
 		return err
 	}
@@ -344,6 +348,9 @@ func autoConvert_config_KubeControllerManagerConfiguration_To_v1alpha1_KubeContr
 		return err
 	}
 	if err := serviceaccountconfigv1alpha1.Convert_config_SAControllerConfiguration_To_v1alpha1_SAControllerConfiguration(&in.SAController, &out.SAController, s); err != nil {
+		return err
+	}
+	if err := serviceaccountsignerconfigv1alpha1.Convert_config_ServiceAccountCertificateSignerConfiguration_To_v1alpha1_ServiceAccountCertificateSignerConfiguration(&in.ServiceAccountCertificateSigner, &out.ServiceAccountCertificateSigner, s); err != nil {
 		return err
 	}
 	if err := podcertssignerconfigv1alpha1.Convert_config_ServiceServingSignerConfiguration_To_v1alpha1_ServiceServingSignerConfiguration(&in.ServiceServingSigner, &out.ServiceServingSigner, s); err != nil {

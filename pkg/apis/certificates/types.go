@@ -318,11 +318,10 @@ type PodCertificateRequestSpec struct {
 	// SignerName indicates the requested signer.
 	//
 	// All signer names beginning with `kubernetes.io` are reserved for use by
-	// the Kubernetes project.  There is currently one well-known signer
-	// documented by the Kubernetes project,
-	// `kubernetes.io/kube-apiserver-client-pod`, which will issue client
-	// certificates understood by kube-apiserver.  It is currently
-	// unimplemented.
+	// the Kubernetes project.  Well-known signers documented by the Kubernetes
+	// project include `kubernetes.io/service-account-identity`, which issues
+	// SPIFFE X.509-SVID certificates for pod service accounts that can be used
+	// to authenticate to kube-apiserver, kubelet, and other workloads.
 	SignerName string
 
 	// PodName is the name of the pod into which the certificate will be mounted.

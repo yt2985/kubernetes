@@ -74,6 +74,7 @@ func (in *KubeControllerManagerConfiguration) DeepCopyInto(out *KubeControllerMa
 	out.ReplicationController = in.ReplicationController
 	out.ResourceQuotaController = in.ResourceQuotaController
 	out.SAController = in.SAController
+	out.ServiceAccountCertificateSigner = in.ServiceAccountCertificateSigner
 	out.ServiceServingSigner = in.ServiceServingSigner
 	out.ServiceController = in.ServiceController
 	out.StatefulSetController = in.StatefulSetController

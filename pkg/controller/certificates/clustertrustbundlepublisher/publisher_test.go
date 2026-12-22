@@ -22,6 +22,8 @@ import (
 	cryptorand "crypto/rand"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	certificatesv1 "k8s.io/api/certificates/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -284,6 +286,130 @@ func TestCTBPublisherSync(t *testing.T) {
 			}
 
 			tt.expectActions(t, fakeClient.Actions())
+		})
+	}
+}
+
+func TestCTBPublisherSyncWithLabels(t *testing.T) {
+	testCAProvider := testingCABundlleProvider(t)
+	testBundle := string(testCAProvider.CurrentCABundleContent())
+	testBundleName := constructBundleName(testSignerName, testCAProvider.CurrentCABundleContent())
+	bundleLabels := map[string]string{"example.com/workload-trust-domain": "local", "example.com/peer-trust-domain": "local"}
+
+	newCTB := func(name, trustBundle string, objLabels map[string]string) *certificatesv1.ClusterTrustBundle {
+		return &certificatesv1.ClusterTrustBundle{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: objLabels},
+			Spec:       certificatesv1.ClusterTrustBundleSpec{SignerName: testSignerName, TrustBundle: trustBundle},
+		}
+	}
+
+	type wantAction struct {
+		verb string
+		// name is the name of the bundle the action is about.
+		name string
+		// labels are the labels of the created or updated bundle.
+		labels map[string]string
+	}
+
+	for _, tt := range []struct {
+		name         string
+		existingCTBs []runtime.Object
+		wantActions  []wantAction
+	}{
+		{
+			name:        "no CTBs exist",
+			wantActions: []wantAction{{verb: "create", name: testBundleName, labels: bundleLabels}},
+		},
+		{
+			name: "CTB with the current content misses labels",
+			existingCTBs: []runtime.Object{
+				newCTB(testBundleName, testBundle, map[string]string{"example.com/other": "kept"}),
+			},
+			wantActions: []wantAction{{
+				verb:   "update",
+				name:   testBundleName,
+				labels: map[string]string{"example.com/other": "kept", "example.com/workload-trust-domain": "local", "example.com/peer-trust-domain": "local"},
+			}},
+		},
+		{
+			name: "CTB with a wrong label value",
+			existingCTBs: []runtime.Object{
+				newCTB(testBundleName, testBundle, map[string]string{"example.com/workload-trust-domain": "local", "example.com/peer-trust-domain": "peer"}),
+			},
+			wantActions: []wantAction{{verb: "update", name: testBundleName, labels: bundleLabels}},
+		},
+		{
+			name: "CTB with old content",
+			existingCTBs: []runtime.Object{
+				newCTB(testBundleName, "olddata", bundleLabels),
+			},
+			wantActions: []wantAction{{verb: "update", name: testBundleName, labels: bundleLabels}},
+		},
+		{
+			name: "old CTB with the publisher's labels is deleted",
+			existingCTBs: []runtime.Object{
+				newCTB(testBundleName, testBundle, bundleLabels),
+				newCTB(testSignerName+":old", "olddata", bundleLabels),
+			},
+			wantActions: []wantAction{{verb: "delete", name: testSignerName + ":old"}},
+		},
+		{
+			name: "CTBs without the publisher's labels are kept",
+			existingCTBs: []runtime.Object{
+				newCTB(testSignerName+":peer", "peerdata", map[string]string{"example.com/workload-trust-domain": "local", "example.com/peer-trust-domain": "peer"}),
+				newCTB(testSignerName+":unlabeled", "otherdata", nil),
+			},
+			wantActions: []wantAction{{verb: "create", name: testBundleName, labels: bundleLabels}},
+		},
+		{
+			name: "CTB at the correct state - noop",
+			existingCTBs: []runtime.Object{
+				newCTB(testBundleName, testBundle, bundleLabels),
+				newCTB(testSignerName+":peer", "peerdata", map[string]string{"example.com/workload-trust-domain": "local", "example.com/peer-trust-domain": "peer"}),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tCtx := ktesting.Init(t)
+
+			fakeClient := fakeKubeClientSetWithCTBList(t, testSignerName, tt.existingCTBs...)
+
+			p, err := NewGAClusterTrustBundlePublisherWithLabels(tCtx.Logger(), testSignerName, bundleLabels, testCAProvider, fakeClient)
+			if err != nil {
+				t.Fatalf("failed to set up a new cluster trust bundle publisher: %v", err)
+			}
+			controller, ok := p.(*ClusterTrustBundlePublisher[certificatesv1.ClusterTrustBundle])
+			if !ok {
+				t.Fatalf("failed to assert the controller for the GA API")
+			}
+
+			go controller.ctbInformer.RunWithContext(tCtx)
+			if !cache.WaitForCacheSync(tCtx.Done(), controller.ctbInformer.HasSynced) {
+				t.Fatal("timed out waiting for informer to sync")
+			}
+
+			if err := controller.syncClusterTrustBundle(tCtx); err != nil {
+				t.Fatalf("syncClusterTrustBundle() unexpected error: %v", err)
+			}
+
+			var gotActions []wantAction
+			for _, action := range filterOutListWatch(fakeClient.Actions()) {
+				got := wantAction{verb: action.GetVerb()}
+				switch got.verb {
+				case "create", "update":
+					ctb := action.(interface{ GetObject() runtime.Object }).GetObject().(*certificatesv1.ClusterTrustBundle)
+					got.name, got.labels = ctb.Name, ctb.Labels
+					if ctb.Spec.TrustBundle != testBundle {
+						t.Errorf("%s of %q has trust bundle %q, want %q", got.verb, got.name, ctb.Spec.TrustBundle, testBundle)
+					}
+				case "delete":
+					got.name = action.(clienttesting.DeleteAction).GetName()
+				}
+				gotActions = append(gotActions, got)
+			}
+			if diff := cmp.Diff(tt.wantActions, gotActions, cmp.AllowUnexported(wantAction{})); diff != "" {
+				t.Errorf("unexpected actions (-want +got):\n%s", diff)
+			}
 		})
 	}
 }
