@@ -41,6 +41,10 @@ const (
 	DefaultVolumePluginDir         = "/usr/libexec/kubernetes/kubelet-plugins/volume/exec/"
 	DefaultPodLogsDir              = "/var/log/pods"
 	DefaultMemoryReservationPolicy = kubeletconfigv1beta1.NoneMemoryReservationPolicy
+	// DefaultServiceAccountSPIFFETrustDomain is the default SPIFFE trust domain
+	// of service account certificates. It matches the default of
+	// kube-apiserver's --service-account-spiffe-trust-domain.
+	DefaultServiceAccountSPIFFETrustDomain = "cluster.local"
 	// MaxContainerBackOff is the max backoff period for container restarts, exported for the e2e test
 	MaxContainerBackOff = 300 * time.Second
 )
@@ -96,6 +100,15 @@ func SetDefaults_KubeletConfiguration(obj *kubeletconfigv1beta1.KubeletConfigura
 	}
 	if obj.Authentication.Webhook.CacheTTL == zeroDuration {
 		obj.Authentication.Webhook.CacheTTL = metav1.Duration{Duration: 2 * time.Minute}
+	}
+	if obj.Authentication.ServiceAccountCertificate.Enabled == nil {
+		obj.Authentication.ServiceAccountCertificate.Enabled = new(false)
+	}
+	if obj.Authentication.ServiceAccountCertificate.TrustDomain == "" {
+		obj.Authentication.ServiceAccountCertificate.TrustDomain = DefaultServiceAccountSPIFFETrustDomain
+	}
+	if obj.Authentication.ServiceAccountCertificate.CacheTTL == zeroDuration {
+		obj.Authentication.ServiceAccountCertificate.CacheTTL = metav1.Duration{Duration: 2 * time.Minute}
 	}
 	if obj.Authorization.Mode == "" {
 		obj.Authorization.Mode = kubeletconfigv1beta1.KubeletAuthorizationModeWebhook

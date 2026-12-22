@@ -303,6 +303,12 @@ func NodeRules() []rbacv1.PolicyRule {
 	if utilfeature.DefaultFeatureGate.Enabled(features.PodCertificateRequest) {
 		nodePolicyRules = append(nodePolicyRules, rbacv1helpers.NewRule("get", "list", "watch", "create").Groups(certificatesGroup).Resources("podcertificaterequests").RuleOrDie())
 	}
+	// Kubelet authenticates service account certificates on its API with
+	// CertificateReviews, as it authenticates tokens with TokenReviews. These
+	// creates are non-mutating.
+	if utilfeature.DefaultFeatureGate.Enabled(features.CertificateReview) {
+		nodePolicyRules = append(nodePolicyRules, rbacv1helpers.NewRule("create").Groups(authenticationGroup).Resources("certificatereviews").RuleOrDie())
+	}
 
 	return nodePolicyRules
 }

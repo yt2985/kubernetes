@@ -44,6 +44,8 @@ func Funcs(codecs runtimeserializer.CodecFactory) []interface{} {
 			obj.Authentication.Anonymous.Enabled = true
 			obj.Authentication.Webhook.Enabled = false
 			obj.Authentication.Webhook.CacheTTL = metav1.Duration{Duration: 2 * time.Minute}
+			obj.Authentication.ServiceAccountCertificate.TrustDomain = "cluster.local"
+			obj.Authentication.ServiceAccountCertificate.CacheTTL = metav1.Duration{Duration: 2 * time.Minute}
 			obj.Authorization.Mode = kubeletconfig.KubeletAuthorizationModeAlwaysAllow
 			obj.Authorization.Webhook.CacheAuthorizedTTL = metav1.Duration{Duration: 5 * time.Minute}
 			obj.Authorization.Webhook.CacheUnauthorizedTTL = metav1.Duration{Duration: 30 * time.Second}

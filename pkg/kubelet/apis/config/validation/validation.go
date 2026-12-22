@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 	"unicode"
 
@@ -29,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	sacert "k8s.io/apiserver/pkg/authentication/serviceaccount/certificate"
 	cliflag "k8s.io/component-base/cli/flag"
 	"k8s.io/component-base/featuregate"
 	logsapi "k8s.io/component-base/logs/api/v1"
@@ -184,6 +186,17 @@ func ValidateKubeletConfiguration(kc *kubeletconfig.KubeletConfiguration, featur
 	}
 	if kc.ServerTLSBootstrap && !localFeatureGate.Enabled(features.RotateKubeletServerCertificate) {
 		allErrors = append(allErrors, fmt.Errorf("invalid configuration: serverTLSBootstrap %v requires feature gate RotateKubeletServerCertificate", kc.ServerTLSBootstrap))
+	}
+	if sac := kc.Authentication.ServiceAccountCertificate; sac.Enabled {
+		if !localFeatureGate.Enabled(features.KubeletServiceAccountCertificateAuthentication) {
+			allErrors = append(allErrors, fmt.Errorf("invalid configuration: authentication.serviceAccountCertificate.enabled requires feature gate KubeletServiceAccountCertificateAuthentication"))
+		}
+		if msgs := sacert.ValidateTrustDomain(sac.TrustDomain); len(msgs) != 0 {
+			allErrors = append(allErrors, fmt.Errorf("invalid configuration: authentication.serviceAccountCertificate.trustDomain %q is invalid: %s", sac.TrustDomain, strings.Join(msgs, "; ")))
+		}
+		if sac.CacheTTL.Duration < 0 {
+			allErrors = append(allErrors, fmt.Errorf("invalid configuration: authentication.serviceAccountCertificate.cacheTTL (%v) must not be negative", sac.CacheTTL.Duration))
+		}
 	}
 	if kc.ClientCertificateKeyAlgorithm != nil && !slices.Contains(kubeletconfig.ValidCertificateKeyAlgorithms, *kc.ClientCertificateKeyAlgorithm) {
 		allErrors = append(allErrors, fmt.Errorf("invalid configuration: clientCertificateKeyAlgorithm %q is not a supported algorithm", *kc.ClientCertificateKeyAlgorithm))

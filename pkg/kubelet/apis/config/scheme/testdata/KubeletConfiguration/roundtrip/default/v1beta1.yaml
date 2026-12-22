@@ -3,6 +3,10 @@ apiVersion: kubelet.config.k8s.io/v1beta1
 authentication:
   anonymous:
     enabled: false
+  serviceAccountCertificate:
+    cacheTTL: 2m0s
+    enabled: false
+    trustDomain: cluster.local
   webhook:
     cacheTTL: 2m0s
     enabled: true

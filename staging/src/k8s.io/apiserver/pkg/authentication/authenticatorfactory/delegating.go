@@ -27,6 +27,7 @@ import (
 	"k8s.io/apiserver/pkg/authentication/request/anonymous"
 	"k8s.io/apiserver/pkg/authentication/request/bearertoken"
 	"k8s.io/apiserver/pkg/authentication/request/headerrequest"
+	"k8s.io/apiserver/pkg/authentication/request/serviceaccountcert"
 	unionauth "k8s.io/apiserver/pkg/authentication/request/union"
 	"k8s.io/apiserver/pkg/authentication/request/websocket"
 	"k8s.io/apiserver/pkg/authentication/request/x509"
@@ -64,6 +65,25 @@ type DelegatingAuthenticatorConfig struct {
 	APIAudiences authenticator.Audiences
 
 	RequestHeaderConfig *RequestHeaderConfig
+
+	// CertificateReviewClient creates CertificateReviews to authenticate the
+	// service account certificates of ServiceAccountSPIFFETrustDomain. It can
+	// be nil, in which case service account certificates are not
+	// authenticated.
+	CertificateReviewClient serviceaccountcert.Reviewer
+
+	// ServiceAccountCertificateCAContentProvider provides the trust anchors of
+	// service account certificates. It is required if CertificateReviewClient
+	// is set.
+	ServiceAccountCertificateCAContentProvider dynamiccertificates.CAContentProvider
+
+	// ServiceAccountSPIFFETrustDomain is the SPIFFE trust domain of service
+	// account certificates.
+	ServiceAccountSPIFFETrustDomain string
+
+	// CertificateReviewCacheTTL is the length of time that the result of a
+	// CertificateReview is cached.
+	CertificateReviewCacheTTL time.Duration
 }
 
 func (c DelegatingAuthenticatorConfig) New() (authenticator.Request, *spec.SecurityDefinitions, error) {
@@ -85,6 +105,33 @@ func (c DelegatingAuthenticatorConfig) New() (authenticator.Request, *spec.Secur
 	}
 
 	// x509 client cert auth
+	// Service account certificates have their own trust anchors, and run before
+	// client certificates so that valid short-lived service account
+	// certificates are not recorded in the client certificate expiration
+	// histogram. Certificates without a SPIFFE ID in the local trust domain
+	// still fall through to the client CA authenticator.
+	if c.CertificateReviewClient != nil {
+		RegisterMetrics()
+		if c.ServiceAccountCertificateCAContentProvider == nil {
+			return nil, nil, errors.New("service account certificate authentication requires the trust anchors of service account certificates")
+		}
+		if c.WebhookRetryBackoff == nil {
+			return nil, nil, errors.New("retry backoff parameters for delegating authentication webhook has not been specified")
+		}
+		authenticators = append(authenticators, serviceaccountcert.NewReviewAuthenticator(serviceaccountcert.ReviewConfig{
+			TrustDomain:   c.ServiceAccountSPIFFETrustDomain,
+			VerifyOptions: c.ServiceAccountCertificateCAContentProvider.VerifyOptions,
+			Reviewer:      c.CertificateReviewClient,
+			CacheTTL:      c.CertificateReviewCacheTTL,
+			RetryBackoff:  *c.WebhookRetryBackoff,
+			Timeout:       c.TokenAccessReviewTimeout,
+			Metrics: serviceaccountcert.ReviewMetrics{
+				RecordRequestTotal:   RecordCertificateReviewRequestTotal,
+				RecordRequestLatency: RecordCertificateReviewRequestLatency,
+			},
+		}))
+	}
+
 	if c.ClientCertificateCAContentProvider != nil {
 		authenticators = append(authenticators, x509.NewDynamic(c.ClientCertificateCAContentProvider.VerifyOptions, x509.CommonNameUserConversion))
 	}

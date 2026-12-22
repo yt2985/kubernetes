@@ -1232,6 +1232,12 @@
     lockToDefault: false
     preRelease: Beta
     version: "1.31"
+- name: KubeletServiceAccountCertificateAuthentication
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Alpha
+    version: "1.39"
 - name: KubeletServiceAccountTokenForCredentialProviders
   versionedSpecs:
   - default: false

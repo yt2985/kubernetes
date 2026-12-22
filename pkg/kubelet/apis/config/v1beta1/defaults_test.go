@@ -50,6 +50,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Address:            "0.0.0.0",
 				Port:               ports.KubeletPort,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					Anonymous: v1beta1.KubeletAnonymousAuthentication{Enabled: ptr.To(false)},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -162,6 +167,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				RotateCertificates: false,
 				ServerTLSBootstrap: false,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "",
+						CacheTTL:    zeroDuration,
+					},
 					X509: v1beta1.KubeletX509Authentication{ClientCAFile: ""},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(false),
@@ -286,6 +296,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Port:               10250,
 				TLSCipherSuites:    []string{},
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					X509: v1beta1.KubeletX509Authentication{ClientCAFile: ""},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(false),
@@ -411,6 +426,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				RotateCertificates: true,
 				ServerTLSBootstrap: true,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(true),
+						TrustDomain: "cluster-a.example.com",
+						CacheTTL:    metav1.Duration{Duration: 60 * time.Second},
+					},
 					X509: v1beta1.KubeletX509Authentication{ClientCAFile: "client-ca-file"},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -570,6 +590,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				RotateCertificates: true,
 				ServerTLSBootstrap: true,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(true),
+						TrustDomain: "cluster-a.example.com",
+						CacheTTL:    metav1.Duration{Duration: 60 * time.Second},
+					},
 					X509: v1beta1.KubeletX509Authentication{ClientCAFile: "client-ca-file"},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -726,6 +751,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Address:            "0.0.0.0",
 				Port:               ports.KubeletPort,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					Anonymous: v1beta1.KubeletAnonymousAuthentication{Enabled: ptr.To(false)},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -828,6 +858,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Address:            "0.0.0.0",
 				Port:               ports.KubeletPort,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					Anonymous: v1beta1.KubeletAnonymousAuthentication{Enabled: ptr.To(false)},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -930,6 +965,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Address:            "0.0.0.0",
 				Port:               ports.KubeletPort,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					Anonymous: v1beta1.KubeletAnonymousAuthentication{Enabled: ptr.To(false)},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),
@@ -1032,6 +1072,11 @@ func TestSetDefaultsKubeletConfiguration(t *testing.T) {
 				Address:            "0.0.0.0",
 				Port:               ports.KubeletPort,
 				Authentication: v1beta1.KubeletAuthentication{
+					ServiceAccountCertificate: v1beta1.KubeletServiceAccountCertificateAuthentication{
+						Enabled:     new(false),
+						TrustDomain: "cluster.local",
+						CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+					},
 					Anonymous: v1beta1.KubeletAnonymousAuthentication{Enabled: ptr.To(false)},
 					Webhook: v1beta1.KubeletWebhookAuthentication{
 						Enabled:  ptr.To(true),

@@ -329,6 +329,59 @@ func TestValidateKubeletConfiguration(t *testing.T) {
 		},
 		errMsg: "invalid configuration: serverTLSBootstrap true requires feature gate RotateKubeletServerCertificate",
 	}, {
+		name: "service account certificate authentication",
+		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
+			conf.FeatureGates = map[string]bool{"KubeletServiceAccountCertificateAuthentication": true}
+			conf.Authentication.ServiceAccountCertificate = kubeletconfig.KubeletServiceAccountCertificateAuthentication{
+				Enabled:     true,
+				TrustDomain: "cluster-a.example.com",
+				CacheTTL:    metav1.Duration{Duration: 2 * time.Minute},
+			}
+			return conf
+		},
+	}, {
+		name: "service account certificate authentication without KubeletServiceAccountCertificateAuthentication",
+		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
+			conf.FeatureGates = map[string]bool{"KubeletServiceAccountCertificateAuthentication": false}
+			conf.Authentication.ServiceAccountCertificate = kubeletconfig.KubeletServiceAccountCertificateAuthentication{
+				Enabled:     true,
+				TrustDomain: "cluster.local",
+			}
+			return conf
+		},
+		errMsg: "invalid configuration: authentication.serviceAccountCertificate.enabled requires feature gate KubeletServiceAccountCertificateAuthentication",
+	}, {
+		name: "invalid service account certificate trust domain",
+		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
+			conf.FeatureGates = map[string]bool{"KubeletServiceAccountCertificateAuthentication": true}
+			conf.Authentication.ServiceAccountCertificate = kubeletconfig.KubeletServiceAccountCertificateAuthentication{
+				Enabled:     true,
+				TrustDomain: "Cluster.Local",
+			}
+			return conf
+		},
+		errMsg: `invalid configuration: authentication.serviceAccountCertificate.trustDomain "Cluster.Local" is invalid: must contain only lowercase letters, digits, '.', '-', and '_'`,
+	}, {
+		name: "negative service account certificate cache TTL",
+		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
+			conf.FeatureGates = map[string]bool{"KubeletServiceAccountCertificateAuthentication": true}
+			conf.Authentication.ServiceAccountCertificate = kubeletconfig.KubeletServiceAccountCertificateAuthentication{
+				Enabled:     true,
+				TrustDomain: "cluster.local",
+				CacheTTL:    metav1.Duration{Duration: -time.Minute},
+			}
+			return conf
+		},
+		errMsg: "invalid configuration: authentication.serviceAccountCertificate.cacheTTL (-1m0s) must not be negative",
+	}, {
+		name: "disabled service account certificate authentication is not validated",
+		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
+			conf.Authentication.ServiceAccountCertificate = kubeletconfig.KubeletServiceAccountCertificateAuthentication{
+				TrustDomain: "Cluster.Local",
+			}
+			return conf
+		},
+	}, {
 		name: "invalid TopologyManagerPolicy",
 		configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
 			conf.TopologyManagerPolicy = "invalid-policy"

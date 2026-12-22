@@ -1089,6 +1089,12 @@ type KubeletAuthentication struct {
 	// anonymous contains settings related to anonymous authentication.
 	// +optional
 	Anonymous KubeletAnonymousAuthentication `json:"anonymous"`
+	// serviceAccountCertificate contains settings related to the
+	// authentication of service account certificates, which kubelet checks
+	// with the certificatereviews.authentication.k8s.io API.
+	// +featureGate=KubeletServiceAccountCertificateAuthentication
+	// +optional
+	ServiceAccountCertificate KubeletServiceAccountCertificateAuthentication `json:"serviceAccountCertificate"`
 }
 
 type KubeletX509Authentication struct {
@@ -1118,6 +1124,33 @@ type KubeletAnonymousAuthentication struct {
 	// `system:unauthenticated`.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// KubeletServiceAccountCertificateAuthentication contains settings related to
+// the authentication of service account certificates.
+type KubeletServiceAccountCertificateAuthentication struct {
+	// enabled allows clients to authenticate to kubelet with service account
+	// certificates, which are X.509 client certificates issued by the
+	// kubernetes.io/service-account-identity signer. kubelet authenticates
+	// them with the certificatereviews.authentication.k8s.io API, and
+	// advertises their trust anchors as acceptable client certificate CAs.
+	// Requires the KubeletServiceAccountCertificateAuthentication feature gate,
+	// and a kube-apiserver that serves CertificateReview.
+	// Default: false
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+	// trustDomain is the SPIFFE trust domain of the cluster's service account
+	// certificates. It must match kube-apiserver's
+	// --service-account-spiffe-trust-domain.
+	// Default: "cluster.local"
+	// +optional
+	TrustDomain string `json:"trustDomain,omitempty"`
+	// cacheTTL is how long kubelet caches the result of a CertificateReview.
+	// A result is never cached past the certificate's expiry. If unset or zero,
+	// defaults to "2m".
+	// Default: "2m"
+	// +optional
+	CacheTTL metav1.Duration `json:"cacheTTL,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

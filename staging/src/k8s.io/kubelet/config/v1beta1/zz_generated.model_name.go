@@ -87,6 +87,11 @@ func (in KubeletConfiguration) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in KubeletServiceAccountCertificateAuthentication) OpenAPIModelName() string {
+	return "io.k8s.kubelet.config.v1beta1.KubeletServiceAccountCertificateAuthentication"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in KubeletWebhookAuthentication) OpenAPIModelName() string {
 	return "io.k8s.kubelet.config.v1beta1.KubeletWebhookAuthentication"
 }

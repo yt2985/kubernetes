@@ -1635,6 +1635,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		kubeletconfigv1beta1.KubeletAuthentication{}.OpenAPIModelName():                                                 schema_k8sio_kubelet_config_v1beta1_KubeletAuthentication(ref),
 		kubeletconfigv1beta1.KubeletAuthorization{}.OpenAPIModelName():                                                  schema_k8sio_kubelet_config_v1beta1_KubeletAuthorization(ref),
 		kubeletconfigv1beta1.KubeletConfiguration{}.OpenAPIModelName():                                                  schema_k8sio_kubelet_config_v1beta1_KubeletConfiguration(ref),
+		kubeletconfigv1beta1.KubeletServiceAccountCertificateAuthentication{}.OpenAPIModelName():                        schema_k8sio_kubelet_config_v1beta1_KubeletServiceAccountCertificateAuthentication(ref),
 		kubeletconfigv1beta1.KubeletWebhookAuthentication{}.OpenAPIModelName():                                          schema_k8sio_kubelet_config_v1beta1_KubeletWebhookAuthentication(ref),
 		kubeletconfigv1beta1.KubeletWebhookAuthorization{}.OpenAPIModelName():                                           schema_k8sio_kubelet_config_v1beta1_KubeletWebhookAuthorization(ref),
 		kubeletconfigv1beta1.KubeletX509Authentication{}.OpenAPIModelName():                                             schema_k8sio_kubelet_config_v1beta1_KubeletX509Authentication(ref),
@@ -77970,11 +77971,18 @@ func schema_k8sio_kubelet_config_v1beta1_KubeletAuthentication(ref common.Refere
 							Ref:         ref(kubeletconfigv1beta1.KubeletAnonymousAuthentication{}.OpenAPIModelName()),
 						},
 					},
+					"serviceAccountCertificate": {
+						SchemaProps: spec.SchemaProps{
+							Description: "serviceAccountCertificate contains settings related to the authentication of service account certificates, which kubelet checks with the certificatereviews.authentication.k8s.io API.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(kubeletconfigv1beta1.KubeletServiceAccountCertificateAuthentication{}.OpenAPIModelName()),
+						},
+					},
 				},
 			},
 		},
 		Dependencies: []string{
-			kubeletconfigv1beta1.KubeletAnonymousAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletWebhookAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletX509Authentication{}.OpenAPIModelName()},
+			kubeletconfigv1beta1.KubeletAnonymousAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletServiceAccountCertificateAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletWebhookAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletX509Authentication{}.OpenAPIModelName()},
 	}
 }
 
@@ -79080,6 +79088,41 @@ func schema_k8sio_kubelet_config_v1beta1_KubeletConfiguration(ref common.Referen
 		},
 		Dependencies: []string{
 			corev1.Taint{}.OpenAPIModelName(), metav1.Duration{}.OpenAPIModelName(), logsapiv1.LoggingConfiguration{}.OpenAPIModelName(), apiv1.TracingConfiguration{}.OpenAPIModelName(), kubeletconfigv1beta1.CrashLoopBackOffConfig{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletAuthentication{}.OpenAPIModelName(), kubeletconfigv1beta1.KubeletAuthorization{}.OpenAPIModelName(), kubeletconfigv1beta1.MemoryReservation{}.OpenAPIModelName(), kubeletconfigv1beta1.MemorySwapConfiguration{}.OpenAPIModelName(), kubeletconfigv1beta1.ShutdownGracePeriodByPodPriority{}.OpenAPIModelName(), kubeletconfigv1beta1.UserNamespaces{}.OpenAPIModelName()},
+	}
+}
+
+func schema_k8sio_kubelet_config_v1beta1_KubeletServiceAccountCertificateAuthentication(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "KubeletServiceAccountCertificateAuthentication contains settings related to the authentication of service account certificates.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"enabled": {
+						SchemaProps: spec.SchemaProps{
+							Description: "enabled allows clients to authenticate to kubelet with service account certificates, which are X.509 client certificates issued by the kubernetes.io/service-account-identity signer. kubelet authenticates them with the certificatereviews.authentication.k8s.io API, and advertises their trust anchors as acceptable client certificate CAs. Requires the KubeletServiceAccountCertificateAuthentication feature gate, and a kube-apiserver that serves CertificateReview. Default: false",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"trustDomain": {
+						SchemaProps: spec.SchemaProps{
+							Description: "trustDomain is the SPIFFE trust domain of the cluster's service account certificates. It must match kube-apiserver's --service-account-spiffe-trust-domain. Default: \"cluster.local\"",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"cacheTTL": {
+						SchemaProps: spec.SchemaProps{
+							Description: "cacheTTL is how long kubelet caches the result of a CertificateReview. A result is never cached past the certificate's expiry. If unset or zero, defaults to \"2m\". Default: \"2m\"",
+							Ref:         ref(metav1.Duration{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			metav1.Duration{}.OpenAPIModelName()},
 	}
 }
 

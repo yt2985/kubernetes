@@ -23,16 +23,20 @@ import (
 	"reflect"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apiserver/pkg/apis/apiserver"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/authenticatorfactory"
+	"k8s.io/apiserver/pkg/authentication/request/serviceaccountcert"
+	sacert "k8s.io/apiserver/pkg/authentication/serviceaccount/certificate"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/authorization/authorizerfactory"
 	"k8s.io/apiserver/pkg/server/dynamiccertificates"
+	"k8s.io/client-go/informers"
 	clientset "k8s.io/client-go/kubernetes"
-	authenticationclient "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	authorizationclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 
 	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
@@ -43,16 +47,14 @@ import (
 // It returns AuthInterface, a run method to start internal controllers (like cert reloading) and error.
 func BuildAuth(nodeName types.NodeName, client clientset.Interface, config kubeletconfig.KubeletConfiguration) (server.AuthInterface, func(<-chan struct{}), error) {
 	// Get clients, if provided
-	var (
-		tokenClient authenticationclient.AuthenticationV1Interface
-		sarClient   authorizationclient.AuthorizationV1Interface
-	)
+	var sarClient authorizationclient.AuthorizationV1Interface
 	if client != nil && !reflect.ValueOf(client).IsNil() {
-		tokenClient = client.AuthenticationV1()
 		sarClient = client.AuthorizationV1()
+	} else {
+		client = nil
 	}
 
-	authenticator, runAuthenticatorCAReload, clientCAProvider, err := BuildAuthn(tokenClient, config.Authentication)
+	authenticator, runAuthenticatorCAReload, clientCAProvider, err := BuildAuthn(client, config.Authentication)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,8 +69,11 @@ func BuildAuth(nodeName types.NodeName, client clientset.Interface, config kubel
 	return server.NewKubeletAuth(authenticator, attributes, authorizer, clientCAProvider), runAuthenticatorCAReload, nil
 }
 
-// BuildAuthn creates an authenticator compatible with the kubelet's needs
-func BuildAuthn(client authenticationclient.AuthenticationV1Interface, authn kubeletconfig.KubeletAuthentication) (authenticator.Request, func(<-chan struct{}), dynamiccertificates.CAContentProvider, error) {
+// BuildAuthn creates an authenticator compatible with the kubelet's needs. It
+// returns the authenticator, a function that starts its controllers, and the
+// client CAs that kubelet advertises in TLS handshakes. client can be nil if no
+// authentication method needs kube-apiserver.
+func BuildAuthn(client clientset.Interface, authn kubeletconfig.KubeletAuthentication) (authenticator.Request, func(<-chan struct{}), dynamiccertificates.CAContentProvider, error) {
 	var caContentProvider dynamiccertificates.CAContentProvider
 	var dynamicCAContentFromFile *dynamiccertificates.DynamicFileCAContent
 	var err error
@@ -84,9 +89,15 @@ func BuildAuthn(client authenticationclient.AuthenticationV1Interface, authn kub
 	}
 
 	authenticatorConfig := authenticatorfactory.DelegatingAuthenticatorConfig{
-		Anonymous:                          &apiserver.AnonymousAuthConfig{Enabled: authn.Anonymous.Enabled},
-		CacheTTL:                           authn.Webhook.CacheTTL.Duration,
-		ClientCertificateCAContentProvider: dynamicCAContentFromFile,
+		Anonymous: &apiserver.AnonymousAuthConfig{Enabled: authn.Anonymous.Enabled},
+		CacheTTL:  authn.Webhook.CacheTTL.Duration,
+	}
+	// Assign the file provider only if it exists. A nil *DynamicFileCAContent
+	// stored in the interface would make the client certificate authenticator
+	// crash on requests with client certificates, which kubelet also requests
+	// for service account certificates.
+	if dynamicCAContentFromFile != nil {
+		authenticatorConfig.ClientCertificateCAContentProvider = dynamicCAContentFromFile
 	}
 
 	if authn.Webhook.Enabled {
@@ -94,7 +105,32 @@ func BuildAuthn(client authenticationclient.AuthenticationV1Interface, authn kub
 			return nil, nil, nil, errors.New("no client provided, cannot use webhook authentication")
 		}
 		authenticatorConfig.WebhookRetryBackoff = authWebhookRetryBackoff()
-		authenticatorConfig.TokenAccessReviewClient = client
+		authenticatorConfig.TokenAccessReviewClient = client.AuthenticationV1()
+	}
+
+	// Service account certificates are checked with CertificateReviews. Their
+	// trust anchors come from ClusterTrustBundles, and are advertised in TLS
+	// handshakes together with the client CA file.
+	var trustBundleInformers informers.SharedInformerFactory
+	if authn.ServiceAccountCertificate.Enabled {
+		if client == nil {
+			return nil, nil, nil, errors.New("no client provided, cannot use service account certificate authentication")
+		}
+		trustDomain := authn.ServiceAccountCertificate.TrustDomain
+		trustBundleInformers = informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithTweakListOptions(func(options *metav1.ListOptions) {
+			options.FieldSelector = fields.OneTermEqualSelector("spec.signerName", sacert.SignerName).String()
+			options.LabelSelector = serviceaccountcert.TrustBundleSelector(trustDomain).String()
+		}))
+		trustAnchors, err := serviceaccountcert.NewTrustBundleCAProvider(trustDomain, trustBundleInformers.Certificates().V1().ClusterTrustBundles())
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		authenticatorConfig.WebhookRetryBackoff = authWebhookRetryBackoff()
+		authenticatorConfig.CertificateReviewClient = client.AuthenticationV1alpha1().CertificateReviews()
+		authenticatorConfig.ServiceAccountCertificateCAContentProvider = trustAnchors
+		authenticatorConfig.ServiceAccountSPIFFETrustDomain = trustDomain
+		authenticatorConfig.CertificateReviewCacheTTL = authn.ServiceAccountCertificate.CacheTTL.Duration
+		caContentProvider = dynamiccertificates.NewUnionCAContentProvider(caContentProvider, trustAnchors)
 	}
 
 	authenticator, _, err := authenticatorConfig.New()
@@ -115,6 +151,9 @@ func BuildAuthn(client authenticationclient.AuthenticationV1Interface, authn kub
 		}()
 		if dynamicCAContentFromFile != nil {
 			go dynamicCAContentFromFile.Run(ctx, 1)
+		}
+		if trustBundleInformers != nil {
+			trustBundleInformers.Start(ctx.Done())
 		}
 	}, caContentProvider, err
 }

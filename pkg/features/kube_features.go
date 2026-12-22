@@ -761,6 +761,14 @@ const (
 	// separate filesystems.
 	KubeletSeparateDiskGC featuregate.Feature = "KubeletSeparateDiskGC"
 
+	// owner: @yt2985
+	// kep: https://kep.k8s.io/NNNN
+	//
+	// Enables kubelet to authenticate service account certificates on its API
+	// with CertificateReviews, when authentication.serviceAccountCertificate.enabled
+	// is set in the kubelet configuration.
+	KubeletServiceAccountCertificateAuthentication featuregate.Feature = "KubeletServiceAccountCertificateAuthentication"
+
 	// owner: @aramase
 	// kep: http://kep.k8s.io/4412
 	//
@@ -1873,6 +1881,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
 		{Version: version.MustParse("1.31"), Default: true, PreRelease: featuregate.Beta},
 	},
 
+	KubeletServiceAccountCertificateAuthentication: {
+		{Version: version.MustParse("1.39"), Default: false, PreRelease: featuregate.Alpha},
+	},
+
 	KubeletServiceAccountTokenForCredentialProviders: {
 		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Alpha},
 		{Version: version.MustParse("1.34"), Default: true, PreRelease: featuregate.Beta},
@@ -2763,6 +2775,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
 	KubeletRegistrationGetOnExistsOnly: {},
 
 	KubeletSeparateDiskGC: {},
+
+	KubeletServiceAccountCertificateAuthentication: {ClusterTrustBundle},
 
 	KubeletServiceAccountTokenForCredentialProviders: {},
 

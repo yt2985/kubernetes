@@ -1039,20 +1039,29 @@ func NewMainKubelet(ctx context.Context,
 			return cert, nil
 		}
 
-		if kubeDeps.TLSOptions.ClientCAFile != "" {
+		// The trust anchors of service account certificates come from
+		// ClusterTrustBundles and change over time, so kubeDeps.Auth
+		// provides them, together with the client CA file, to the dynamic
+		// client CA controller.
+		serviceAccountCertificates := kubeCfg.Authentication.ServiceAccountCertificate.Enabled
+		if kubeDeps.TLSOptions.ClientCAFile != "" || serviceAccountCertificates {
 			// Populate PeerCertificates in requests, but don't reject connections without verified certificates
 			kubeDeps.TLSConfig.ClientAuth = tls.RequestClientCert
 
-			if utilfeature.DefaultFeatureGate.Enabled(features.ReloadKubeletClientCAFile) {
+			if utilfeature.DefaultFeatureGate.Enabled(features.ReloadKubeletClientCAFile) || serviceAccountCertificates {
 				// kubelet configuration that reloads Client CA Bundle from the disk when updated
 				// Include ALPN before cloning so the dynamic config retains the protocols
 				// normally added by net/http to the listener config
 				kubeDeps.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
 				klet.clientCAManager = dynamiccertificates.NewDynamicServingCertificateController(kubeDeps.TLSConfig.Clone(), kubeDeps.Auth, nil, nil, nil)
+				kubeDeps.Auth.AddListener(klet.clientCAManager)
 
 				err := klet.clientCAManager.RunOnce()
 				if err != nil {
-					return nil, fmt.Errorf("unable to load client CA file %s: %w", kubeDeps.TLSOptions.ClientCAFile, err)
+					if kubeDeps.TLSOptions.ClientCAFile != "" {
+						return nil, fmt.Errorf("unable to load client CA file %s: %w", kubeDeps.TLSOptions.ClientCAFile, err)
+					}
+					return nil, fmt.Errorf("unable to initialize client CA configuration: %w", err)
 				}
 
 				kubeDeps.TLSConfig.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {

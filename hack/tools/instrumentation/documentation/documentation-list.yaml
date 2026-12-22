@@ -709,6 +709,35 @@
   componentEndpoints:
   - component: kube-apiserver
     endpoint: /metrics
+- name: apiserver_delegated_certificate_authn_request_duration_seconds
+  help: Latency in seconds of CertificateReview requests for delegated service account
+    certificate authentication. Broken down by status code.
+  type: Histogram
+  stabilityLevel: ALPHA
+  labels:
+  - code
+  buckets:
+  - 0.25
+  - 0.5
+  - 0.7
+  - 1
+  - 1.5
+  - 3
+  - 5
+  - 10
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
+- name: apiserver_delegated_certificate_authn_request_total
+  help: Number of CertificateReview requests for delegated service account certificate
+    authentication, partitioned by status code.
+  type: Counter
+  stabilityLevel: ALPHA
+  labels:
+  - code
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
 - name: dial_duration_seconds
   subsystem: egress_dialer
   namespace: apiserver

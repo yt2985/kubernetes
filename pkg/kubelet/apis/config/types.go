@@ -694,6 +694,9 @@ type KubeletAuthentication struct {
 	Webhook KubeletWebhookAuthentication
 	// anonymous contains settings related to anonymous authentication
 	Anonymous KubeletAnonymousAuthentication
+	// serviceAccountCertificate contains settings related to the authentication of
+	// service account certificates
+	ServiceAccountCertificate KubeletServiceAccountCertificateAuthentication
 }
 
 // KubeletX509Authentication contains settings related to x509 client certificate authentication
@@ -718,6 +721,18 @@ type KubeletAnonymousAuthentication struct {
 	// Requests that are not rejected by another authentication method are treated as anonymous requests.
 	// Anonymous requests have a username of system:anonymous, and a group name of system:unauthenticated.
 	Enabled bool
+}
+
+// KubeletServiceAccountCertificateAuthentication contains settings related to the
+// authentication of service account certificates.
+type KubeletServiceAccountCertificateAuthentication struct {
+	// enabled allows clients to authenticate with service account certificates,
+	// which kubelet checks with the certificatereviews.authentication.k8s.io API
+	Enabled bool
+	// trustDomain is the SPIFFE trust domain of the cluster's service account certificates
+	TrustDomain string
+	// cacheTTL is how long kubelet caches the result of a CertificateReview
+	CacheTTL metav1.Duration
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

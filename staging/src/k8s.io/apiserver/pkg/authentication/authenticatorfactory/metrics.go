@@ -59,9 +59,30 @@ var (
 		[]string{"code"},
 	)
 
+	certificateReviewRequestTotal = compbasemetrics.NewCounterVec(
+		&compbasemetrics.CounterOpts{
+			Name:           "apiserver_delegated_certificate_authn_request_total",
+			Help:           "Number of CertificateReview requests for delegated service account certificate authentication, partitioned by status code.",
+			StabilityLevel: compbasemetrics.ALPHA,
+		},
+		[]string{"code"},
+	)
+
+	certificateReviewRequestLatency = compbasemetrics.NewHistogramVec(
+		&compbasemetrics.HistogramOpts{
+			Name:           "apiserver_delegated_certificate_authn_request_duration_seconds",
+			Help:           "Latency in seconds of CertificateReview requests for delegated service account certificate authentication. Broken down by status code.",
+			Buckets:        []float64{0.25, 0.5, 0.7, 1, 1.5, 3, 5, 10},
+			StabilityLevel: compbasemetrics.ALPHA,
+		},
+		[]string{"code"},
+	)
+
 	metrics = registerables{
 		requestTotal,
 		requestLatency,
+		certificateReviewRequestTotal,
+		certificateReviewRequestLatency,
 	}
 )
 
@@ -73,4 +94,18 @@ func RecordRequestTotal(ctx context.Context, code string) {
 // RecordRequestLatency measures request latency in seconds for the delegated authentication. Broken down by status code.
 func RecordRequestLatency(ctx context.Context, code string, latency float64) {
 	requestLatency.WithContext(ctx).WithLabelValues(code).Observe(latency)
+}
+
+// RecordCertificateReviewRequestTotal increments the total number of
+// CertificateReview requests for delegated service account certificate
+// authentication.
+func RecordCertificateReviewRequestTotal(ctx context.Context, code string) {
+	certificateReviewRequestTotal.WithContext(ctx).WithLabelValues(code).Inc()
+}
+
+// RecordCertificateReviewRequestLatency measures the latency in seconds of
+// CertificateReview requests for delegated service account certificate
+// authentication. Broken down by status code.
+func RecordCertificateReviewRequestLatency(ctx context.Context, code string, latency float64) {
+	certificateReviewRequestLatency.WithContext(ctx).WithLabelValues(code).Observe(latency)
 }
