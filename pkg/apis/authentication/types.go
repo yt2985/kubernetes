@@ -219,3 +219,38 @@ type SelfSubjectReviewStatus struct {
 	// User attributes of the user making this request.
 	UserInfo UserInfo
 }
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// CertificateReview attempts to authenticate a service account certificate
+// chain. kube-apiserver evaluates the review and doesn't store it.
+type CertificateReview struct {
+	metav1.TypeMeta
+	// ObjectMeta fulfills the metav1.ObjectMetaAccessor interface so that the stock
+	// REST handler paths work.
+	metav1.ObjectMeta
+
+	// Spec holds the certificate chain to authenticate.
+	Spec CertificateReviewSpec
+
+	// Status is filled in by the server, and tells whether the certificate
+	// chain was authenticated.
+	Status CertificateReviewStatus
+}
+
+// CertificateReviewSpec holds the certificate chain to authenticate.
+type CertificateReviewSpec struct {
+	// CertificateChain is the PEM-encoded certificate chain that a client
+	// presented in a TLS handshake, leaf certificate first.
+	CertificateChain string
+}
+
+// CertificateReviewStatus is the result of a CertificateReview.
+type CertificateReviewStatus struct {
+	// Authenticated is true if the certificate chain was authenticated.
+	Authenticated bool
+	// User is the user that the certificate chain authenticates as.
+	User UserInfo
+	// Error explains why the certificate chain was not authenticated.
+	Error string
+}

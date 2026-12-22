@@ -57,6 +57,7 @@ var ignoredResources = map[schema.GroupResource]struct{}{
 	{Group: "", Resource: "componentstatuses"}:                              {},
 	{Group: authentication.GroupName, Resource: "tokenreviews"}:             {},
 	{Group: authentication.GroupName, Resource: "selfsubjectreviews"}:       {},
+	{Group: authentication.GroupName, Resource: "certificatereviews"}:       {},
 	{Group: authorization.GroupName, Resource: "subjectaccessreviews"}:      {},
 	{Group: authorization.GroupName, Resource: "selfsubjectaccessreviews"}:  {},
 	{Group: authorization.GroupName, Resource: "localsubjectaccessreviews"}: {},

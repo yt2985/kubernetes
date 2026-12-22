@@ -41,8 +41,12 @@ func TestExcludedResources(t *testing.T) {
 		nil, // no extra options
 		// enable all APIs to cover all defined resources
 		// note that it does not require feature flags enabled to
-		// discovery GVRs of disabled features.
-		[]string{"--runtime-config=api/all=true"},
+		// discovery GVRs of disabled features, except for the resources
+		// that are only served when their feature gates are enabled.
+		[]string{
+			"--runtime-config=api/all=true",
+			"--feature-gates=ServiceAccountCertificateAuthentication=true,CertificateReview=true",
+		},
 		framework.SharedEtcd())
 	if err != nil {
 		t.Fatal(err)

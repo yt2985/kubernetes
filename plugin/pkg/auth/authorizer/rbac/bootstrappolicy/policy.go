@@ -307,6 +307,20 @@ func NodeRules() []rbacv1.PolicyRule {
 	return nodePolicyRules
 }
 
+// authDelegatorRules returns the rules of the system:auth-delegator role, which
+// servers bind to delegate authentication and authorization to kube-apiserver.
+func authDelegatorRules() []rbacv1.PolicyRule {
+	rules := []rbacv1.PolicyRule{
+		// These creates are non-mutating
+		rbacv1helpers.NewRule("create").Groups(authenticationGroup).Resources("tokenreviews").RuleOrDie(),
+		rbacv1helpers.NewRule("create").Groups(authorizationGroup).Resources("subjectaccessreviews").RuleOrDie(),
+	}
+	if utilfeature.DefaultFeatureGate.Enabled(features.CertificateReview) {
+		rules = append(rules, rbacv1helpers.NewRule("create").Groups(authenticationGroup).Resources("certificatereviews").RuleOrDie())
+	}
+	return rules
+}
+
 // ClusterRoles returns the cluster roles to bootstrap an API server with
 func ClusterRoles() []rbacv1.ClusterRole {
 	monitoringURLs := []string{
@@ -469,11 +483,7 @@ func ClusterRoles() []rbacv1.ClusterRole {
 		{
 			// a role to use for allowing authentication and authorization delegation
 			ObjectMeta: metav1.ObjectMeta{Name: "system:auth-delegator"},
-			Rules: []rbacv1.PolicyRule{
-				// These creates are non-mutating
-				rbacv1helpers.NewRule("create").Groups(authenticationGroup).Resources("tokenreviews").RuleOrDie(),
-				rbacv1helpers.NewRule("create").Groups(authorizationGroup).Resources("subjectaccessreviews").RuleOrDie(),
-			},
+			Rules:      authDelegatorRules(),
 		},
 		{
 			// a role to use for the API registry, summarization, and proxy handling

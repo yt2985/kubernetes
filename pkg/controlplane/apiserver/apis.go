@@ -72,7 +72,11 @@ func (c *CompletedConfig) GenericStorageProviders(discovery discovery.DiscoveryI
 	return []RESTStorageProvider{
 		c.NewCoreGenericConfig(),
 		apiserverinternalrest.StorageProvider{},
-		authenticationrest.RESTStorageProvider{Authenticator: c.Generic.Authentication.Authenticator, APIAudiences: c.Generic.Authentication.APIAudiences},
+		authenticationrest.RESTStorageProvider{
+			Authenticator:            c.Generic.Authentication.Authenticator,
+			APIAudiences:             c.Generic.Authentication.APIAudiences,
+			CertificateAuthenticator: c.Extra.ServiceAccountCertificateAuthenticator,
+		},
 		authorizationrest.RESTStorageProvider{Authorizer: c.Generic.Authorization.Authorizer, RuleResolver: c.Generic.RuleResolver},
 		certificatesrest.RESTStorageProvider{Authorizer: c.Generic.Authorization.Authorizer, Generic: true},
 		coordinationrest.RESTStorageProvider{},

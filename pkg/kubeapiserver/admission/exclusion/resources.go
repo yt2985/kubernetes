@@ -44,6 +44,7 @@ var included = []schema.GroupResource{
 // The version is omitted, all versions of the same GroupResource are treated the same.
 var excluded = []schema.GroupResource{
 	// BEGIN interception of these non-persisted resources may break the cluster
+	{Group: "authentication.k8s.io", Resource: "certificatereviews"},
 	{Group: "authentication.k8s.io", Resource: "selfsubjectreviews"},
 	{Group: "authentication.k8s.io", Resource: "tokenreviews"},
 	{Group: "authorization.k8s.io", Resource: "localsubjectaccessreviews"},

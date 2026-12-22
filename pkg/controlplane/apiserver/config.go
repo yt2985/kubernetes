@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apiserver/pkg/admission"
+	"k8s.io/apiserver/pkg/authentication/request/serviceaccountcert"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/endpoints/discovery/aggregated"
 	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
@@ -102,6 +103,11 @@ type Extra struct {
 	ServiceAccountMaxExpiration         time.Duration
 	ServiceAccountExtendedMaxExpiration time.Duration
 	ExtendExpiration                    bool
+
+	// ServiceAccountCertificateAuthenticator authenticates service account
+	// certificates for the CertificateReview API. It is nil if service
+	// account certificate authentication is disabled.
+	ServiceAccountCertificateAuthenticator *serviceaccountcert.Authenticator
 
 	// ServiceAccountIssuerDiscovery
 	ServiceAccountIssuerURL        string
@@ -361,6 +367,9 @@ func CreateConfig(
 			ServiceAccountMaxExpiration:         opts.ServiceAccountTokenMaxExpiration,
 			ServiceAccountExtendedMaxExpiration: opts.Authentication.ServiceAccounts.MaxExtendedExpiration,
 			ExtendExpiration:                    opts.Authentication.ServiceAccounts.ExtendExpiration,
+			// BuildGenericConfig applied the authentication options, which sets
+			// the authenticator.
+			ServiceAccountCertificateAuthenticator: opts.Authentication.ServiceAccounts.CertificateAuthenticator,
 
 			VersionedInformers: versionedInformers,
 

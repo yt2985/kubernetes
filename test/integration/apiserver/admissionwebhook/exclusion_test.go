@@ -18,12 +18,20 @@ package admissionwebhook
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	authenticationv1alpha1 "k8s.io/api/authentication/v1alpha1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -35,6 +43,7 @@ import (
 	"k8s.io/client-go/rest"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	kubeapiservertesting "k8s.io/kubernetes/cmd/kube-apiserver/app/testing"
+	kubefeatures "k8s.io/kubernetes/pkg/features"
 	"k8s.io/kubernetes/pkg/kubeapiserver/admission/exclusion"
 	"k8s.io/kubernetes/test/integration/framework"
 )
@@ -42,10 +51,15 @@ import (
 // excludedResourceCreators returns, for every virtual resource that admission webhooks exclude, a
 // function that issues a request for that resource. The keys must match exclusion.Excluded() exactly
 // (asserted by the test) so the set stays in parity with the ValidatingAdmissionPolicy /
-// MutatingAdmissionPolicy exclusion list.
-func excludedResourceCreators(ctx context.Context, client kubernetes.Interface) map[schema.GroupResource]func() error {
+// MutatingAdmissionPolicy exclusion list. certificateChain is a valid PEM-encoded certificate chain
+// for CertificateReviews.
+func excludedResourceCreators(ctx context.Context, client kubernetes.Interface, certificateChain string) map[schema.GroupResource]func() error {
 	resourceAttributes := &authorizationv1.ResourceAttributes{Namespace: "default", Verb: "get", Resource: "pods"}
 	return map[schema.GroupResource]func() error{
+		{Group: "authentication.k8s.io", Resource: "certificatereviews"}: func() error {
+			_, err := client.AuthenticationV1alpha1().CertificateReviews().Create(ctx, &authenticationv1alpha1.CertificateReview{Spec: authenticationv1alpha1.CertificateReviewSpec{CertificateChain: certificateChain}}, metav1.CreateOptions{})
+			return err
+		},
 		{Group: "authentication.k8s.io", Resource: "tokenreviews"}: func() error {
 			_, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authenticationv1.TokenReview{Spec: authenticationv1.TokenReviewSpec{Token: "any-token"}}, metav1.CreateOptions{})
 			return err
@@ -81,9 +95,15 @@ func excludedResourceCreators(ctx context.Context, client kubernetes.Interface) 
 func TestWebhookVirtualResourceExclusion(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("gate=%t", enabled), func(t *testing.T) {
-			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ExcludeAdmissionWebhookVirtualResources, enabled)
+			featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+				features.ExcludeAdmissionWebhookVirtualResources:     enabled,
+				kubefeatures.ServiceAccountCertificateAuthentication: true,
+				kubefeatures.CertificateReview:                       true,
+			})
 
-			server := kubeapiservertesting.StartTestServerOrDie(t, nil, framework.DefaultTestServerFlags(), framework.SharedEtcd())
+			// Serve CertificateReview, so that every excluded resource is served.
+			flags := append(framework.DefaultTestServerFlags(), "--runtime-config=authentication.k8s.io/v1alpha1=true")
+			server := kubeapiservertesting.StartTestServerOrDie(t, nil, flags, framework.SharedEtcd())
 			defer server.TearDownFn()
 
 			client, err := kubernetes.NewForConfig(server.ClientConfig)
@@ -112,7 +132,7 @@ func TestWebhookVirtualResourceExclusion(t *testing.T) {
 				t.Fatalf("timed out waiting for the broken webhook to be honored: %v", err)
 			}
 
-			creators := excludedResourceCreators(ctx, client)
+			creators := excludedResourceCreators(ctx, client, newCertificatePEM(t))
 
 			// Parity guard: the resources exercised here must be exactly exclusion.Excluded(), which is
 			// the same set ValidatingAdmissionPolicy / MutatingAdmissionPolicy exclude.
@@ -180,4 +200,24 @@ func TestWebhookVirtualResourceExclusionWarnings(t *testing.T) {
 	if !warnings.hasWarning(expectedWarning) {
 		t.Fatalf("expected warning %q, but it was not returned", expectedWarning)
 	}
+}
+
+// newCertificatePEM returns a PEM-encoded self-signed certificate.
+func newCertificatePEM(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate a key: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatalf("Failed to create a certificate: %v", err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

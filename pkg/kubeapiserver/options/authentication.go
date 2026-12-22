@@ -152,6 +152,11 @@ type ServiceAccountAuthenticationOptions struct {
 	// certificates. It is used when the ServiceAccountCertificateAuthentication
 	// feature gate is enabled.
 	SPIFFETrustDomain string
+	// CertificateAuthenticator authenticates service account certificates.
+	// ApplyTo sets it when the ServiceAccountCertificateAuthentication feature
+	// gate is enabled, so that the CertificateReview API uses the same
+	// authenticator as requests.
+	CertificateAuthenticator *serviceaccountcert.Authenticator
 }
 
 // TokenFileAuthenticationOptions contains token file authentication options for API Server
@@ -960,8 +965,10 @@ func (o *BuiltInAuthenticationOptions) applyServiceAccountCertificateAuthenticat
 	if err := authInfo.ApplyClientCert(provider, secureServing); err != nil {
 		return fmt.Errorf("unable to advertise service account certificate trust anchors: %w", err)
 	}
-	config.ServiceAccountCertificateAuthenticator = serviceaccountcert.New(trustDomain, provider.VerifyOptions, config.ServiceAccountTokenGetter).
+	certificateAuthenticator := serviceaccountcert.New(trustDomain, provider.VerifyOptions, config.ServiceAccountTokenGetter).
 		WithTrustAnchorsSynced(provider.HasSynced)
+	config.ServiceAccountCertificateAuthenticator = certificateAuthenticator
+	o.ServiceAccounts.CertificateAuthenticator = certificateAuthenticator
 
 	var clientCAs []dynamiccertificates.CAContentProvider
 	if config.ClientCAContentProvider != nil {

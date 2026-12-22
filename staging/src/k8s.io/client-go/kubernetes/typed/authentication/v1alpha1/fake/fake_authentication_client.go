@@ -28,6 +28,10 @@ type FakeAuthenticationV1alpha1 struct {
 	*testing.Fake
 }
 
+func (c *FakeAuthenticationV1alpha1) CertificateReviews() v1alpha1.CertificateReviewInterface {
+	return newFakeCertificateReviews(c)
+}
+
 func (c *FakeAuthenticationV1alpha1) SelfSubjectReviews() v1alpha1.SelfSubjectReviewInterface {
 	return newFakeSelfSubjectReviews(c)
 }

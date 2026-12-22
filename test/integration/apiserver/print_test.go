@@ -71,6 +71,7 @@ var kindAllowList = sets.NewString(
 	// --
 
 	// k8s.io/api/authentication
+	"CertificateReview",
 	"TokenRequest",
 	"TokenReview",
 	// --

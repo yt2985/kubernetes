@@ -29,6 +29,58 @@ import "k8s.io/apimachinery/pkg/runtime/schema/generated.proto";
 // Package-wide variables from generator "generated".
 option go_package = "k8s.io/api/authentication/v1alpha1";
 
+// CertificateReview attempts to authenticate a service account certificate
+// chain. A server that receives a service account certificate in a TLS
+// handshake can use it to ask kube-apiserver which user the certificate
+// authenticates as, in the same way that TokenReview does for tokens.
+// kube-apiserver evaluates the review and doesn't store it.
+message CertificateReview {
+  // metadata is the standard object's metadata.
+  // More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
+  // +optional
+  // +k8s:opaqueType
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  // spec holds the certificate chain to authenticate.
+  // +required
+  optional CertificateReviewSpec spec = 2;
+
+  // status is filled in by kube-apiserver, and tells whether the
+  // certificate chain was authenticated.
+  // +optional
+  optional CertificateReviewStatus status = 3;
+}
+
+// CertificateReviewSpec holds the certificate chain to authenticate.
+message CertificateReviewSpec {
+  // certificateChain is the PEM-encoded certificate chain that a client
+  // presented in a TLS handshake: the leaf certificate first, followed by
+  // any intermediate certificates. It must contain between 1 and 10 PEM
+  // blocks of type CERTIFICATE, and be at most 64 KiB long.
+  //
+  // The caller must have verified that the client holds the private key
+  // of the leaf certificate, for example by completing the TLS handshake.
+  // CertificateReview doesn't check possession, because certificates are
+  // not secret.
+  // +required
+  optional string certificateChain = 1;
+}
+
+// CertificateReviewStatus is the result of a CertificateReview.
+message CertificateReviewStatus {
+  // authenticated is true if the certificate chain was authenticated.
+  // +optional
+  optional bool authenticated = 1;
+
+  // user is the user that the certificate chain authenticates as.
+  // +optional
+  optional .k8s.io.api.authentication.v1.UserInfo user = 2;
+
+  // error explains why the certificate chain was not authenticated.
+  // +optional
+  optional string error = 3;
+}
+
 // SelfSubjectReview contains the user information that the kube-apiserver has about the user making this request.
 // When using impersonation, users will receive the user info of the user being impersonated.  If impersonation or
 // request header authentication is used, any extra keys will have their case ignored and returned as lowercase.

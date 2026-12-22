@@ -107,6 +107,12 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.32"
+- name: CertificateReview
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Alpha
+    version: "1.39"
 - name: CertificateSigningRequestMLDSA
   versionedSpecs:
   - default: false

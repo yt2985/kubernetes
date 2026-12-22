@@ -49,6 +49,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&TokenReview{},
 		&TokenRequest{},
 		&SelfSubjectReview{},
+		&CertificateReview{},
 	)
 	return nil
 }

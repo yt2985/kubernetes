@@ -145,6 +145,13 @@ const (
 	// Enables kubelet to detect CSI volume condition and send the event of the abnormal volume to the corresponding pod that is using it.
 	CSIVolumeHealth featuregate.Feature = "CSIVolumeHealth"
 
+	// owner: @yt2985
+	// kep: https://kep.k8s.io/NNNN
+	//
+	// Enables the CertificateReview API in authentication.k8s.io/v1alpha1, which
+	// authenticates service account certificates for other servers.
+	CertificateReview featuregate.Feature = "CertificateReview"
+
 	// owner: @everettraven
 	// issue: https://github.com/kubernetes/kubernetes/issues/141838
 	//
@@ -1422,6 +1429,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
 		{Version: version.MustParse("1.21"), Default: false, PreRelease: featuregate.Alpha},
 	},
 
+	CertificateReview: {
+		{Version: version.MustParse("1.39"), Default: false, PreRelease: featuregate.Alpha},
+	},
+
 	CertificateSigningRequestMLDSA: {
 		{Version: version.MustParse("1.38"), Default: false, PreRelease: featuregate.Beta},
 		{Version: version.MustParse("1.38"), Default: true, PreRelease: featuregate.Beta, MinCompatibilityVersion: version.MustParse("1.38")},
@@ -2574,6 +2585,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
 	CSIServiceAccountTokenSecrets: {},
 
 	CSIVolumeHealth: {},
+
+	CertificateReview: {ServiceAccountCertificateAuthentication},
 
 	CertificateSigningRequestMLDSA: {},
 

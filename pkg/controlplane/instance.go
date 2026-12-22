@@ -422,7 +422,11 @@ func (c CompletedConfig) StorageProviders(client *kubernetes.Clientset) ([]contr
 	providers := []controlplaneapiserver.RESTStorageProvider{
 		legacyRESTStorageProvider,
 		apiserverinternalrest.StorageProvider{},
-		authenticationrest.RESTStorageProvider{Authenticator: c.ControlPlane.Generic.Authentication.Authenticator, APIAudiences: c.ControlPlane.Generic.Authentication.APIAudiences},
+		authenticationrest.RESTStorageProvider{
+			Authenticator:            c.ControlPlane.Generic.Authentication.Authenticator,
+			APIAudiences:             c.ControlPlane.Generic.Authentication.APIAudiences,
+			CertificateAuthenticator: c.ControlPlane.Extra.ServiceAccountCertificateAuthenticator,
+		},
 		authorizationrest.RESTStorageProvider{Authorizer: c.ControlPlane.Generic.Authorization.Authorizer, RuleResolver: c.ControlPlane.Generic.RuleResolver},
 		autoscalingrest.RESTStorageProvider{},
 		batchrest.RESTStorageProvider{},

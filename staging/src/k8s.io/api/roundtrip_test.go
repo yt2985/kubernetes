@@ -31,6 +31,7 @@ import (
 	appsv1beta1 "k8s.io/api/apps/v1beta1"
 	appsv1beta2 "k8s.io/api/apps/v1beta2"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	authenticationv1alpha1 "k8s.io/api/authentication/v1alpha1"
 	authenticationv1beta1 "k8s.io/api/authentication/v1beta1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	authorizationv1alpha1 "k8s.io/api/authorization/v1alpha1"
@@ -99,6 +100,7 @@ var groups = []runtime.SchemeBuilder{
 	appsv1beta1.SchemeBuilder,
 	appsv1beta2.SchemeBuilder,
 	appsv1.SchemeBuilder,
+	authenticationv1alpha1.SchemeBuilder,
 	authenticationv1beta1.SchemeBuilder,
 	authenticationv1.SchemeBuilder,
 	authorizationv1alpha1.SchemeBuilder,

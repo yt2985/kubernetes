@@ -360,6 +360,25 @@
             }
           ],
           "version": "v1"
+        },
+        {
+          "freshness": "Current",
+          "resources": [
+            {
+              "resource": "certificatereviews",
+              "responseKind": {
+                "group": "",
+                "kind": "CertificateReview",
+                "version": ""
+              },
+              "scope": "Cluster",
+              "singularResource": "certificatereview",
+              "verbs": [
+                "create"
+              ]
+            }
+          ],
+          "version": "v1alpha1"
         }
       ]
     },

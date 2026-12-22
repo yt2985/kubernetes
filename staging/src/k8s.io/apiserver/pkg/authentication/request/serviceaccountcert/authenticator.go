@@ -69,6 +69,8 @@ const (
 	// SourceTLS is a chain that a client presented in the TLS handshake of the
 	// request being authenticated.
 	SourceTLS Source = "tls"
+	// SourceReview is a chain sent in a CertificateReview request.
+	SourceReview Source = "review"
 )
 
 // Getter reads the objects that a service account certificate is bound to.

@@ -335,6 +335,9 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		authenticationv1.TokenReviewSpec{}.OpenAPIModelName():                                                           schema_k8sio_api_authentication_v1_TokenReviewSpec(ref),
 		authenticationv1.TokenReviewStatus{}.OpenAPIModelName():                                                         schema_k8sio_api_authentication_v1_TokenReviewStatus(ref),
 		authenticationv1.UserInfo{}.OpenAPIModelName():                                                                  schema_k8sio_api_authentication_v1_UserInfo(ref),
+		authenticationv1alpha1.CertificateReview{}.OpenAPIModelName():                                                   schema_k8sio_api_authentication_v1alpha1_CertificateReview(ref),
+		authenticationv1alpha1.CertificateReviewSpec{}.OpenAPIModelName():                                               schema_k8sio_api_authentication_v1alpha1_CertificateReviewSpec(ref),
+		authenticationv1alpha1.CertificateReviewStatus{}.OpenAPIModelName():                                             schema_k8sio_api_authentication_v1alpha1_CertificateReviewStatus(ref),
 		authenticationv1alpha1.SelfSubjectReview{}.OpenAPIModelName():                                                   schema_k8sio_api_authentication_v1alpha1_SelfSubjectReview(ref),
 		authenticationv1alpha1.SelfSubjectReviewStatus{}.OpenAPIModelName():                                             schema_k8sio_api_authentication_v1alpha1_SelfSubjectReviewStatus(ref),
 		authenticationv1beta1.SelfSubjectReview{}.OpenAPIModelName():                                                    schema_k8sio_api_authentication_v1beta1_SelfSubjectReview(ref),
@@ -12596,6 +12599,115 @@ func schema_k8sio_api_authentication_v1_UserInfo(ref common.ReferenceCallback) c
 				},
 			},
 		},
+	}
+}
+
+func schema_k8sio_api_authentication_v1alpha1_CertificateReview(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CertificateReview attempts to authenticate a service account certificate chain. A server that receives a service account certificate in a TLS handshake can use it to ask kube-apiserver which user the certificate authenticates as, in the same way that TokenReview does for tokens. kube-apiserver evaluates the review and doesn't store it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(metav1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec holds the certificate chain to authenticate.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(authenticationv1alpha1.CertificateReviewSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status is filled in by kube-apiserver, and tells whether the certificate chain was authenticated.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(authenticationv1alpha1.CertificateReviewStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			authenticationv1alpha1.CertificateReviewSpec{}.OpenAPIModelName(), authenticationv1alpha1.CertificateReviewStatus{}.OpenAPIModelName(), metav1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_k8sio_api_authentication_v1alpha1_CertificateReviewSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CertificateReviewSpec holds the certificate chain to authenticate.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"certificateChain": {
+						SchemaProps: spec.SchemaProps{
+							Description: "certificateChain is the PEM-encoded certificate chain that a client presented in a TLS handshake: the leaf certificate first, followed by any intermediate certificates. It must contain between 1 and 10 PEM blocks of type CERTIFICATE, and be at most 64 KiB long.\n\nThe caller must have verified that the client holds the private key of the leaf certificate, for example by completing the TLS handshake. CertificateReview doesn't check possession, because certificates are not secret.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"certificateChain"},
+			},
+		},
+	}
+}
+
+func schema_k8sio_api_authentication_v1alpha1_CertificateReviewStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CertificateReviewStatus is the result of a CertificateReview.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"authenticated": {
+						SchemaProps: spec.SchemaProps{
+							Description: "authenticated is true if the certificate chain was authenticated.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"user": {
+						SchemaProps: spec.SchemaProps{
+							Description: "user is the user that the certificate chain authenticates as.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(authenticationv1.UserInfo{}.OpenAPIModelName()),
+						},
+					},
+					"error": {
+						SchemaProps: spec.SchemaProps{
+							Description: "error explains why the certificate chain was not authenticated.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			authenticationv1.UserInfo{}.OpenAPIModelName()},
 	}
 }
 

@@ -28,12 +28,17 @@ import (
 
 type AuthenticationV1alpha1Interface interface {
 	RESTClient() rest.Interface
+	CertificateReviewsGetter
 	SelfSubjectReviewsGetter
 }
 
 // AuthenticationV1alpha1Client is used to interact with features provided by the authentication.k8s.io group.
 type AuthenticationV1alpha1Client struct {
 	restClient rest.Interface
+}
+
+func (c *AuthenticationV1alpha1Client) CertificateReviews() CertificateReviewInterface {
+	return newCertificateReviews(c)
 }
 
 func (c *AuthenticationV1alpha1Client) SelfSubjectReviews() SelfSubjectReviewInterface {

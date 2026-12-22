@@ -22,6 +22,21 @@ limitations under the License.
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in CertificateReview) OpenAPIModelName() string {
+	return "io.k8s.api.authentication.v1alpha1.CertificateReview"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in CertificateReviewSpec) OpenAPIModelName() string {
+	return "io.k8s.api.authentication.v1alpha1.CertificateReviewSpec"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in CertificateReviewStatus) OpenAPIModelName() string {
+	return "io.k8s.api.authentication.v1alpha1.CertificateReviewStatus"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in SelfSubjectReview) OpenAPIModelName() string {
 	return "io.k8s.api.authentication.v1alpha1.SelfSubjectReview"
 }

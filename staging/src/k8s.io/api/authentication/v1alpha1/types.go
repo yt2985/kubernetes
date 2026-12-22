@@ -52,3 +52,62 @@ type SelfSubjectReviewStatus struct {
 	// +optional
 	UserInfo v1.UserInfo `json:"userInfo,omitempty" protobuf:"bytes,1,opt,name=userInfo"`
 }
+
+// +genclient
+// +genclient:nonNamespaced
+// +genclient:onlyVerbs=create
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +k8s:prerelease-lifecycle-gen:introduced=1.39
+
+// CertificateReview attempts to authenticate a service account certificate
+// chain. A server that receives a service account certificate in a TLS
+// handshake can use it to ask kube-apiserver which user the certificate
+// authenticates as, in the same way that TokenReview does for tokens.
+// kube-apiserver evaluates the review and doesn't store it.
+type CertificateReview struct {
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object's metadata.
+	// More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
+	// +optional
+	// +k8s:opaqueType
+	metav1.ObjectMeta `json:"metadata,omitempty" protobuf:"bytes,1,opt,name=metadata"`
+
+	// spec holds the certificate chain to authenticate.
+	// +required
+	Spec CertificateReviewSpec `json:"spec" protobuf:"bytes,2,opt,name=spec"`
+
+	// status is filled in by kube-apiserver, and tells whether the
+	// certificate chain was authenticated.
+	// +optional
+	Status CertificateReviewStatus `json:"status,omitempty" protobuf:"bytes,3,opt,name=status"`
+}
+
+// CertificateReviewSpec holds the certificate chain to authenticate.
+type CertificateReviewSpec struct {
+	// certificateChain is the PEM-encoded certificate chain that a client
+	// presented in a TLS handshake: the leaf certificate first, followed by
+	// any intermediate certificates. It must contain between 1 and 10 PEM
+	// blocks of type CERTIFICATE, and be at most 64 KiB long.
+	//
+	// The caller must have verified that the client holds the private key
+	// of the leaf certificate, for example by completing the TLS handshake.
+	// CertificateReview doesn't check possession, because certificates are
+	// not secret.
+	// +required
+	CertificateChain string `json:"certificateChain" protobuf:"bytes,1,opt,name=certificateChain"`
+}
+
+// CertificateReviewStatus is the result of a CertificateReview.
+type CertificateReviewStatus struct {
+	// authenticated is true if the certificate chain was authenticated.
+	// +optional
+	Authenticated bool `json:"authenticated,omitempty" protobuf:"varint,1,opt,name=authenticated"`
+
+	// user is the user that the certificate chain authenticates as.
+	// +optional
+	User v1.UserInfo `json:"user,omitempty" protobuf:"bytes,2,opt,name=user"`
+
+	// error explains why the certificate chain was not authenticated.
+	// +optional
+	Error string `json:"error,omitempty" protobuf:"bytes,3,opt,name=error"`
+}

@@ -19,6 +19,12 @@ limitations under the License.
 package validation
 
 import (
+	"bytes"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	admissionregistrationv1 "k8s.io/kubernetes/pkg/apis/admissionregistration/v1"
@@ -124,4 +130,81 @@ func isWebhookRef(ref *authentication.BoundObjectReference) bool {
 	default:
 		return false
 	}
+}
+
+const (
+	// MaxCertificateReviewChainLength is the maximum length, in bytes, of the
+	// certificate chain in a CertificateReview.
+	MaxCertificateReviewChainLength = 64 * 1024
+	// MaxCertificateReviewChainCertificates is the maximum number of
+	// certificates in the certificate chain of a CertificateReview.
+	MaxCertificateReviewChainCertificates = 10
+	// MaxCertificateReviewRSAModulusBits is the largest RSA public key modulus
+	// accepted in a CertificateReview chain. It matches Go's crypto/tls limit
+	// and prevents oversized untrusted RSA keys from burning CPU during
+	// verification.
+	MaxCertificateReviewRSAModulusBits = 8192
+)
+
+var pemBeginPrefix = []byte("-----BEGIN ")
+
+// ValidateCertificateReview validates a CertificateReview. The certificate
+// chain must contain between 1 and 10 PEM blocks of type CERTIFICATE, separated
+// only by whitespace, each of which parses as an X.509 certificate with a
+// bounded RSA key size.
+func ValidateCertificateReview(review *authentication.CertificateReview) field.ErrorList {
+	path := field.NewPath("spec", "certificateChain")
+	chain := review.Spec.CertificateChain
+	if len(chain) == 0 {
+		return field.ErrorList{field.Required(path, "")}
+	}
+	if len(chain) > MaxCertificateReviewChainLength {
+		return field.ErrorList{field.TooLong(path, "" /*unused*/, MaxCertificateReviewChainLength)}
+	}
+
+	var allErrs field.ErrorList
+	count := 0
+	rest := []byte(chain)
+	for {
+		trimmed := bytes.TrimSpace(rest)
+		if len(trimmed) == 0 {
+			break
+		}
+		if !bytes.HasPrefix(trimmed, pemBeginPrefix) {
+			allErrs = append(allErrs, field.Invalid(path, "<value omitted>", "must contain only PEM-encoded CERTIFICATE blocks"))
+			break
+		}
+		var block *pem.Block
+		block, rest = pem.Decode(trimmed)
+		if block == nil {
+			allErrs = append(allErrs, field.Invalid(path, "<value omitted>", "contains a malformed PEM block"))
+			break
+		}
+		consumed := trimmed[:len(trimmed)-len(rest)]
+		if bytes.Contains(consumed[len(pemBeginPrefix):], pemBeginPrefix) {
+			allErrs = append(allErrs, field.Invalid(path, "<value omitted>", "contains a malformed PEM block"))
+			break
+		}
+		if count == MaxCertificateReviewChainCertificates {
+			return append(allErrs, field.TooMany(path, count+1, MaxCertificateReviewChainCertificates))
+		}
+		switch {
+		case block.Type != "CERTIFICATE":
+			allErrs = append(allErrs, field.Invalid(path, "<value omitted>", fmt.Sprintf("entry %d has bad block type: %v", count, block.Type)))
+		case len(block.Headers) != 0:
+			allErrs = append(allErrs, field.Invalid(path, "<value omitted>", fmt.Sprintf("entry %d has PEM block headers", count)))
+		default:
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				allErrs = append(allErrs, field.Invalid(path, "<value omitted>", fmt.Sprintf("entry %d does not parse as X.509: %v", count, err)))
+			} else if rsaKey, ok := cert.PublicKey.(*rsa.PublicKey); ok && rsaKey.N != nil && rsaKey.N.BitLen() > MaxCertificateReviewRSAModulusBits {
+				allErrs = append(allErrs, field.Invalid(path, "<value omitted>", fmt.Sprintf("entry %d has an RSA key of %d bits, exceeding maximum %d bits", count, rsaKey.N.BitLen(), MaxCertificateReviewRSAModulusBits)))
+			}
+		}
+		count++
+	}
+	if count == 0 && len(allErrs) == 0 {
+		allErrs = append(allErrs, field.Invalid(path, "<value omitted>", "must contain at least one PEM-encoded certificate"))
+	}
+	return allErrs
 }
