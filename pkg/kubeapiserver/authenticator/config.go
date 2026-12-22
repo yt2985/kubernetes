@@ -93,6 +93,11 @@ type Config struct {
 	// If this value is nil, then mutual TLS is disabled.
 	ClientCAContentProvider dynamiccertificates.CAContentProvider
 
+	// ServiceAccountCertificateAuthenticator authenticates service account
+	// certificates. If it is nil, service account certificates are not
+	// authenticated.
+	ServiceAccountCertificateAuthenticator authenticator.Request
+
 	// Optional field, custom dial function used to connect to webhook
 	CustomDial utilnet.DialFunc
 
@@ -125,6 +130,14 @@ func (config Config) New(serverLifecycle context.Context) (authenticator.Request
 	}
 
 	// X509 methods
+	// Service account certificates have their own trust anchors, and run before
+	// --client-ca-file certificates so that valid short-lived service account
+	// certificates are not recorded in the client certificate expiration
+	// histogram. Certificates without a SPIFFE ID in the local trust domain
+	// still fall through to --client-ca-file.
+	if config.ServiceAccountCertificateAuthenticator != nil {
+		authenticators = append(authenticators, config.ServiceAccountCertificateAuthenticator)
+	}
 	if config.ClientCAContentProvider != nil {
 		certAuth := x509.NewDynamic(config.ClientCAContentProvider.VerifyOptions, x509.CommonNameUserConversion)
 		authenticators = append(authenticators, certAuth)

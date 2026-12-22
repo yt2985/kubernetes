@@ -236,6 +236,57 @@ func TestParseSPIFFEIDNil(t *testing.T) {
 	}
 }
 
+func TestInTrustDomain(t *testing.T) {
+	for _, tc := range []struct {
+		rawURL string
+		want   bool
+	}{
+		{rawURL: "spiffe://cluster.local/serviceaccount/default/checkout", want: true},
+		{rawURL: "spiffe://cluster.local/anything", want: true},
+		{rawURL: "spiffe://other.example.com/serviceaccount/default/checkout", want: false},
+		{rawURL: "https://cluster.local/serviceaccount/default/checkout", want: false},
+		{rawURL: "spiffe://Cluster.local/serviceaccount/default/checkout", want: false},
+	} {
+		t.Run(tc.rawURL, func(t *testing.T) {
+			u, err := url.Parse(tc.rawURL)
+			if err != nil {
+				t.Fatalf("url.Parse(%q) unexpected error: %v", tc.rawURL, err)
+			}
+			if got := InTrustDomain(u, "cluster.local"); got != tc.want {
+				t.Errorf("InTrustDomain(%q, %q) = %t, want %t", tc.rawURL, "cluster.local", got, tc.want)
+			}
+		})
+	}
+	if InTrustDomain(nil, "cluster.local") {
+		t.Error("InTrustDomain(nil) = true, want false")
+	}
+}
+
+func TestTrustDomainOf(t *testing.T) {
+	for _, tc := range []struct {
+		rawURL string
+		want   string
+		wantOK bool
+	}{
+		{rawURL: "spiffe://cluster.local/serviceaccount/default/checkout", want: "cluster.local", wantOK: true},
+		{rawURL: "spiffe://other.example.com/anything", want: "other.example.com", wantOK: true},
+		{rawURL: "https://cluster.local/serviceaccount/default/checkout"},
+	} {
+		t.Run(tc.rawURL, func(t *testing.T) {
+			u, err := url.Parse(tc.rawURL)
+			if err != nil {
+				t.Fatalf("url.Parse(%q) unexpected error: %v", tc.rawURL, err)
+			}
+			if got, ok := TrustDomainOf(u); got != tc.want || ok != tc.wantOK {
+				t.Errorf("TrustDomainOf(%q) = %q, %t, want %q, %t", tc.rawURL, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+	if _, ok := TrustDomainOf(nil); ok {
+		t.Error("TrustDomainOf(nil) returned true, want false")
+	}
+}
+
 func testPodIdentity() *PodIdentity {
 	return &PodIdentity{
 		Namespace:          "shop",

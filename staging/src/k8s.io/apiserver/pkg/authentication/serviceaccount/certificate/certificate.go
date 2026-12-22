@@ -142,6 +142,21 @@ func ParseSPIFFEID(u *url.URL) (SPIFFEID, error) {
 	return id, nil
 }
 
+// InTrustDomain reports whether u is a SPIFFE ID in the given trust domain. It
+// doesn't validate the rest of the ID; use ParseSPIFFEID for that.
+func InTrustDomain(u *url.URL, trustDomain string) bool {
+	return u != nil && u.Scheme == spiffeScheme && u.Host == trustDomain
+}
+
+// TrustDomainOf returns the trust domain of u, and false if u is not a SPIFFE
+// ID. It doesn't validate the rest of the ID.
+func TrustDomainOf(u *url.URL) (string, bool) {
+	if u == nil || u.Scheme != spiffeScheme {
+		return "", false
+	}
+	return u.Host, true
+}
+
 // PodIdentity is the content of the PodIdentity extension. It binds a
 // certificate to one pod instance, in the same way that the private claims of
 // a pod-bound service account token bind the token. All fields are required.

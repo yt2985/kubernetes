@@ -50,6 +50,7 @@ import (
 	"k8s.io/component-base/featuregate"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	openapicommon "k8s.io/kube-openapi/pkg/common"
+	"k8s.io/kubernetes/pkg/features"
 	kubeauthenticator "k8s.io/kubernetes/pkg/kubeapiserver/authenticator"
 	"k8s.io/kubernetes/pkg/serviceaccount"
 	"k8s.io/utils/ptr"
@@ -276,6 +277,33 @@ func TestAuthenticationValidate(t *testing.T) {
 			},
 			expectErr: "",
 		},
+		{
+			name: "service account certificates with a valid trust domain",
+			testSA: &ServiceAccountAuthenticationOptions{
+				Issuers:           []string{"http://foo.bar.com"},
+				KeyFiles:          []string{"testkeyfile1"},
+				SPIFFETrustDomain: "cluster-a.example.com",
+			},
+			enabledFeatures: []featuregate.Feature{features.ServiceAccountCertificateAuthentication},
+		},
+		{
+			name: "service account certificates with an invalid trust domain",
+			testSA: &ServiceAccountAuthenticationOptions{
+				Issuers:           []string{"http://foo.bar.com"},
+				KeyFiles:          []string{"testkeyfile1"},
+				SPIFFETrustDomain: "Cluster.Local",
+			},
+			enabledFeatures: []featuregate.Feature{features.ServiceAccountCertificateAuthentication},
+			expectErr:       `--service-account-spiffe-trust-domain "Cluster.Local" is invalid`,
+		},
+		{
+			name: "trust domain is not validated when service account certificates are disabled",
+			testSA: &ServiceAccountAuthenticationOptions{
+				Issuers:           []string{"http://foo.bar.com"},
+				KeyFiles:          []string{"testkeyfile1"},
+				SPIFFETrustDomain: "Cluster.Local",
+			},
+		},
 	}
 
 	for _, testcase := range testCases {
@@ -478,6 +506,7 @@ func TestBuiltInAuthenticationOptionsAddFlags(t *testing.T) {
 			JWKSURI:               "https://qux.com",
 			ExtendExpiration:      true,
 			MaxExtendedExpiration: serviceaccount.ExpirationExtensionSeconds * time.Second,
+			SPIFFETrustDomain:     "cluster.local",
 		},
 		TokenFile: &TokenFileAuthenticationOptions{
 			TokenFile: "tokenfile",

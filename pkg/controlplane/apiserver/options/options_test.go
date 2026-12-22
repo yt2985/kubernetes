@@ -271,6 +271,7 @@ func TestAddFlags(t *testing.T) {
 				Lookup:                true,
 				ExtendExpiration:      true,
 				MaxExtendedExpiration: serviceaccount.ExpirationExtensionSeconds * time.Second,
+				SPIFFETrustDomain:     "cluster.local",
 			},
 			TokenFile:            &kubeoptions.TokenFileAuthenticationOptions{},
 			TokenSuccessCacheTTL: 10 * time.Second,

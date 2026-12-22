@@ -289,6 +289,66 @@
   componentEndpoints:
   - component: kube-apiserver
     endpoint: /metrics
+- name: serviceaccount_certificate_attempts_total
+  subsystem: authentication
+  namespace: apiserver
+  help: Counter of service account certificate authentication attempts, by result
+    and by where the certificate came from.
+  type: Counter
+  stabilityLevel: ALPHA
+  labels:
+  - result
+  - source
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
+- name: serviceaccount_certificate_client_ca_overlap
+  subsystem: authentication
+  namespace: apiserver
+  help: Number of service account certificate trust anchors that are also trusted
+    for client certificate authentication. It must be 0.
+  type: Gauge
+  stabilityLevel: ALPHA
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
+- name: serviceaccount_certificate_duration_seconds
+  subsystem: authentication
+  namespace: apiserver
+  help: Latency of service account certificate authentication attempts, by result.
+  type: Histogram
+  stabilityLevel: ALPHA
+  labels:
+  - result
+  buckets:
+  - 0.0001
+  - 0.0002
+  - 0.0004
+  - 0.0008
+  - 0.0016
+  - 0.0032
+  - 0.0064
+  - 0.0128
+  - 0.0256
+  - 0.0512
+  - 0.1024
+  - 0.2048
+  - 0.4096
+  - 0.8192
+  - 1.6384
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
+- name: serviceaccount_certificate_trust_anchors
+  subsystem: authentication
+  namespace: apiserver
+  help: Number of trust anchors loaded for service account certificates of the local
+    trust domain.
+  type: Gauge
+  stabilityLevel: ALPHA
+  componentEndpoints:
+  - component: kube-apiserver
+    endpoint: /metrics
 - name: apiserver_authorization_config_controller_last_config_info
   help: Information about the last applied authorization configuration with hash as
     label, split by apiserver identity.

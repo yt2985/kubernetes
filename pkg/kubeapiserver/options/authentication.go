@@ -41,10 +41,14 @@ import (
 	apiservervalidation "k8s.io/apiserver/pkg/apis/apiserver/validation"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
+	"k8s.io/apiserver/pkg/authentication/request/serviceaccountcert"
+	sacert "k8s.io/apiserver/pkg/authentication/serviceaccount/certificate"
 	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/server/dynamiccertificates"
 	"k8s.io/apiserver/pkg/server/egressselector"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
 	authenticationconfigmetrics "k8s.io/apiserver/pkg/server/options/authenticationconfig/metrics"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	"k8s.io/apiserver/pkg/util/filesystem"
 	"k8s.io/apiserver/plugin/pkg/authenticator/token/oidc"
 	"k8s.io/client-go/informers"
@@ -55,6 +59,7 @@ import (
 	"k8s.io/klog/v2"
 	openapicommon "k8s.io/kube-openapi/pkg/common"
 	serviceaccountcontroller "k8s.io/kubernetes/pkg/controller/serviceaccount"
+	"k8s.io/kubernetes/pkg/features"
 	kubeauthenticator "k8s.io/kubernetes/pkg/kubeapiserver/authenticator"
 	authzmodes "k8s.io/kubernetes/pkg/kubeapiserver/authorizer/modes"
 	"k8s.io/kubernetes/pkg/serviceaccount"
@@ -73,6 +78,10 @@ const (
 	oidcSigningAlgsFlag    = "oidc-signing-algs"
 	oidcRequiredClaimFlag  = "oidc-required-claim"
 )
+
+// defaultSPIFFETrustDomain is the default SPIFFE trust domain of service
+// account certificates. It matches kube-controller-manager's default.
+const defaultSPIFFETrustDomain = "cluster.local"
 
 // UpdateAuthenticationConfigTimeout controls how long we wait for calls to updateAuthenticationConfig to succeed.
 // Exported as a variable so that it can be overridden in integration tests.
@@ -139,6 +148,10 @@ type ServiceAccountAuthenticationOptions struct {
 	// ExternalPublicKeysGetter gets set if `--service-account-signing-endpoint` is passed.
 	// ExternalPublicKeysGetter is mutually exclusive with KeyFiles.
 	ExternalPublicKeysGetter serviceaccount.PublicKeysGetter
+	// SPIFFETrustDomain is the SPIFFE trust domain of service account
+	// certificates. It is used when the ServiceAccountCertificateAuthentication
+	// feature gate is enabled.
+	SPIFFETrustDomain string
 }
 
 // TokenFileAuthenticationOptions contains token file authentication options for API Server
@@ -222,6 +235,7 @@ func (o *BuiltInAuthenticationOptions) WithServiceAccounts() *BuiltInAuthenticat
 	o.ServiceAccounts.Lookup = true
 	o.ServiceAccounts.ExtendExpiration = true
 	o.ServiceAccounts.MaxExtendedExpiration = serviceaccount.ExpirationExtensionSeconds * time.Second
+	o.ServiceAccounts.SPIFFETrustDomain = defaultSPIFFETrustDomain
 	return o
 }
 
@@ -287,6 +301,12 @@ func (o *BuiltInAuthenticationOptions) Validate() []error {
 				allErrors = append(allErrors, fmt.Errorf("service-account-jwks-uri must be a valid URL: %v", err))
 			} else if u.Scheme != "https" {
 				allErrors = append(allErrors, fmt.Errorf("service-account-jwks-uri requires https scheme, parsed as: %v", u.String()))
+			}
+		}
+
+		if utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountCertificateAuthentication) {
+			if msgs := sacert.ValidateTrustDomain(o.ServiceAccounts.SPIFFETrustDomain); len(msgs) != 0 {
+				allErrors = append(allErrors, fmt.Errorf("--service-account-spiffe-trust-domain %q is invalid: %s", o.ServiceAccounts.SPIFFETrustDomain, strings.Join(msgs, "; ")))
 			}
 		}
 	}
@@ -461,6 +481,11 @@ func (o *BuiltInAuthenticationOptions) AddFlags(fs *pflag.FlagSet) {
 			"which helps safe transition from legacy token to bound service account token feature. "+
 			"If this flag is enabled, admission injected tokens would be extended up to 1 year to "+
 			"prevent unexpected failure during transition, ignoring value of service-account-max-token-expiration.")
+
+		fs.StringVar(&o.ServiceAccounts.SPIFFETrustDomain, "service-account-spiffe-trust-domain", o.ServiceAccounts.SPIFFETrustDomain, ""+
+			"The SPIFFE trust domain of service account certificates issued by the kubernetes.io/service-account-identity signer. "+
+			"It must match kube-controller-manager's --service-account-spiffe-trust-domain. "+
+			"Requires the ServiceAccountCertificateAuthentication feature gate.")
 	}
 
 	if o.TokenFile != nil {
@@ -720,6 +745,12 @@ func (o *BuiltInAuthenticationOptions) ApplyTo(
 	}
 	authenticatorConfig.SecretsWriter = extclient.CoreV1()
 
+	if o.ServiceAccounts != nil && utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountCertificateAuthentication) {
+		if err := o.applyServiceAccountCertificateAuthentication(&authenticatorConfig, authInfo, secureServing, versionedInformer); err != nil {
+			return err
+		}
+	}
+
 	if authenticatorConfig.BootstrapToken {
 		authenticatorConfig.BootstrapTokenAuthenticator = bootstrap.NewTokenAuthenticator(
 			versionedInformer.Core().V1().Secrets().Lister().Secrets(metav1.NamespaceSystem),
@@ -904,4 +935,43 @@ func loadAuthenticationConfigFromData(data []byte) (*apiserver.AuthenticationCon
 	}
 
 	return configuration, nil
+}
+
+// applyServiceAccountCertificateAuthentication sets up the authentication of
+// service account certificates. kube-apiserver loads their trust anchors from
+// ClusterTrustBundles, requests client certificates in TLS handshakes, and
+// advertises the trust anchors as acceptable client certificate CAs, so that
+// clients send their service account certificates. It must be called after
+// config.ServiceAccountTokenGetter is set.
+func (o *BuiltInAuthenticationOptions) applyServiceAccountCertificateAuthentication(
+	config *kubeauthenticator.Config,
+	authInfo *genericapiserver.AuthenticationInfo,
+	secureServing *genericapiserver.SecureServingInfo,
+	versionedInformer informers.SharedInformerFactory,
+) error {
+	trustDomain := o.ServiceAccounts.SPIFFETrustDomain
+	provider, err := serviceaccountcert.NewTrustBundleCAProvider(trustDomain, versionedInformer.Certificates().V1().ClusterTrustBundles())
+	if err != nil {
+		return fmt.Errorf("unable to load service account certificate trust anchors: %w", err)
+	}
+	serviceaccountcert.ObserveTrustAnchors(provider)
+	// The trust anchors are only advertised in TLS handshakes. The
+	// --client-ca-file authenticator doesn't trust them.
+	if err := authInfo.ApplyClientCert(provider, secureServing); err != nil {
+		return fmt.Errorf("unable to advertise service account certificate trust anchors: %w", err)
+	}
+	config.ServiceAccountCertificateAuthenticator = serviceaccountcert.New(trustDomain, provider.VerifyOptions, config.ServiceAccountTokenGetter).
+		WithTrustAnchorsSynced(provider.HasSynced)
+
+	var clientCAs []dynamiccertificates.CAContentProvider
+	if config.ClientCAContentProvider != nil {
+		clientCAs = append(clientCAs, config.ClientCAContentProvider)
+	}
+	if config.RequestHeaderConfig != nil && config.RequestHeaderConfig.CAContentProvider != nil {
+		clientCAs = append(clientCAs, config.RequestHeaderConfig.CAContentProvider)
+	}
+	if len(clientCAs) != 0 {
+		serviceaccountcert.NewClientCAOverlapChecker(dynamiccertificates.NewUnionCAContentProvider(clientCAs...), provider)
+	}
+	return nil
 }

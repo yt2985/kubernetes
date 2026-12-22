@@ -1128,6 +1128,14 @@ const (
 	// owner: @yt2985
 	// kep: https://kep.k8s.io/NNNN
 	//
+	// Enables kube-apiserver to authenticate service account certificates
+	// (SPIFFE X.509-SVIDs issued by the kubernetes.io/service-account-identity
+	// signer) as their service account.
+	ServiceAccountCertificateAuthentication featuregate.Feature = "ServiceAccountCertificateAuthentication"
+
+	// owner: @yt2985
+	// kep: https://kep.k8s.io/NNNN
+	//
 	// Enables the kubernetes.io/service-account-identity signer in
 	// kube-controller-manager, which issues service account certificates (SPIFFE
 	// X.509-SVIDs) to pods through PodCertificateRequests.
@@ -2136,6 +2144,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
 		{Version: version.MustParse("1.38"), Default: false, PreRelease: featuregate.Alpha},
 	},
 
+	ServiceAccountCertificateAuthentication: {
+		{Version: version.MustParse("1.39"), Default: false, PreRelease: featuregate.Alpha},
+	},
+
 	ServiceAccountCertificateSigner: {
 		{Version: version.MustParse("1.39"), Default: false, PreRelease: featuregate.Alpha},
 	},
@@ -2856,6 +2868,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
 	SchedulerPreQueueingHints: {},
 
 	SecurityProfileOCI: {},
+
+	ServiceAccountCertificateAuthentication: {ClusterTrustBundle},
 
 	ServiceAccountCertificateSigner: {ClusterTrustBundle, PodCertificateRequest},
 
